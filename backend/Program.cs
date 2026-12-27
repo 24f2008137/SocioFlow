@@ -6,7 +6,9 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((ctx, cfg) => cfg.WriteTo.Console());
+builder.Host.UseSerilog((ctx, cfg) => cfg
+    .MinimumLevel.Override("System.Net.Http.HttpClient", Serilog.Events.LogEventLevel.Warning)
+    .WriteTo.Console());
 
 var dbConnectionString = new MySqlConnectionStringBuilder(builder.Configuration.GetConnectionString("Default"))
 {
@@ -39,7 +41,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         {
             OnMessageReceived = ctx =>
             {
-                ctx.Token = ctx.Request.Cookies["access_token"];
+                // API keys are handled by their own scheme
+                if (ctx.Request.Headers.Authorization.ToString().StartsWith("Bearer sk_")) ctx.NoResult();
+                else ctx.Token = ctx.Request.Cookies["access_token"];
                 return Task.CompletedTask;
             }
         };
@@ -62,9 +66,42 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         o.CorrelationCookie.SameSite = SameSiteMode.Lax;
         o.ClaimActions.MapJsonKey("email_verified", "email_verified");
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthentication()
+    .AddScheme<AuthenticationSchemeOptions, ApiKeyHandler>(ApiKeyHandler.SchemeName, null);
+
+// routes marked "UserOrKey" accept a login cookie or an API key
+builder.Services.AddAuthorization(o => o.AddPolicy("UserOrKey", p => p
+    .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, ApiKeyHandler.SchemeName)
+    .RequireAuthenticatedUser()));
 
 builder.Services.AddOpenApi();
+
+builder.Services.AddSingleton<TokenProtector>();
+
+// social providers: add one line here for each new app
+builder.Services.AddSingleton<MetaGraph>();
+builder.Services.AddSingleton<FacebookProvider>();
+builder.Services.AddSingleton<ISocialProvider>(s => s.GetRequiredService<FacebookProvider>());
+builder.Services.AddSingleton<IConnectProvider>(s => s.GetRequiredService<FacebookProvider>());
+builder.Services.AddSingleton<ISocialProvider, InstagramProvider>();
+builder.Services.AddHttpClient("meta", c =>
+{
+    c.BaseAddress = new Uri("https://graph.facebook.com/");
+    c.Timeout = TimeSpan.FromMinutes(15);
+});
+
+builder.Services.AddHttpClient("drive");
+builder.Services.AddSingleton<IMediaStore, DriveMediaStore>();
+builder.Services.AddSingleton<MediaLinks>();
+builder.Services.AddHostedService<MediaCleanup>();
+if (builder.Environment.IsDevelopment())
+    builder.Services.AddHostedService<DevTunnel>();
+
+builder.Services.AddSingleton<PostQueue>();
+builder.Services.AddHostedService<PostWorker>();
+
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(
+    o => o.MultipartBodyLengthLimit = 310L * 1024 * 1024);
 
 var app = builder.Build();
 
@@ -84,5 +121,13 @@ app.MapGet("/health/db", async (MySqlConnection db) =>
         db, "sp_health_show_tables", commandType: System.Data.CommandType.StoredProcedure) }));
 
 app.MapAuthEndpoints();
+
+app.MapSocialEndpoints();
+
+app.MapPostEndpoints();
+
+app.MapApiKeyEndpoints();
+
+app.MapMediaEndpoints();
 
 app.Run();

@@ -1,0 +1,280 @@
+using System.Data;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Threading.Channels;
+using Dapper;
+using MySqlConnector;
+
+public class JobRow
+{
+    public string JobId { get; set; } = "";
+    public string Status { get; set; } = "";
+    public string? ResultJson { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? PublishAt { get; set; }
+    public string? RequestJson { get; set; }
+}
+
+public class DueRow
+{
+    public string JobId { get; set; } = "";
+    public string TenantId { get; set; } = "";
+    public string RequestJson { get; set; } = "";
+}
+
+public record PostJob(string JobId, string TenantId, CreatePostRequest Request);
+
+public class PostQueue
+{
+    public Channel<PostJob> Jobs { get; } = Channel.CreateUnbounded<PostJob>();
+}
+
+public static class PostEndpoints
+{
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
+    public static void MapPostEndpoints(this WebApplication app)
+    {
+        var g = app.MapGroup("/api/posts").RequireAuthorization("UserOrKey");
+        g.MapPost("/", Create);
+        g.MapGet("/", List);
+        g.MapGet("/{id}", Get);
+        g.MapPost("/{id}/retry", Retry);
+        g.MapDelete("/{id}", Cancel);
+    }
+
+    private static string? Tenant(ClaimsPrincipal u) =>
+        u.HasClaim("role", "Owner") || u.HasClaim("role", "ApiKey") ? u.FindFirstValue("tenant_id") : null;
+
+    private static object View(JobRow j) => new
+    {
+        jobId = j.JobId, status = j.Status, createdAt = j.CreatedAt, publishAt = j.PublishAt,
+        results = JsonSerializer.Deserialize<List<TargetResult>>(j.ResultJson ?? "[]", Web)
+    };
+
+    // replies at once; the worker does the publishing
+    private static async Task<IResult> Create(CreatePostRequest body, ClaimsPrincipal user,
+        MySqlConnection db, PostQueue queue)
+    {
+        var tenantId = Tenant(user);
+        if (tenantId is null) return Results.StatusCode(403);
+        var hasMedia = body.MediaUrls is { Count: > 0 } || body.MediaIds is { Count: > 0 };
+        if (string.IsNullOrWhiteSpace(body.Content) && !hasMedia) return Results.BadRequest(new { error = "EMPTY_POST" });
+        if (body.Platforms is not { Count: > 0 and <= 10 }) return Results.BadRequest(new { error = "PLATFORMS_REQUIRED" });
+        if ((body.MediaUrls?.Count ?? 0) + (body.MediaIds?.Count ?? 0) > 1)
+            return Results.BadRequest(new { error = "ONE_FILE_ONLY" });
+
+        var publishAt = body.PublishAt?.ToUniversalTime();
+        // uploaded files are kept for 7 days, so do not schedule further ahead
+        if (publishAt > DateTime.UtcNow.AddDays(6)) return Results.BadRequest(new { error = "SCHEDULE_MAX_6_DAYS" });
+        return await AddAsync(db, queue, tenantId, body, publishAt > DateTime.UtcNow.AddMinutes(1) ? publishAt : null);
+    }
+
+    private static async Task<IResult> AddAsync(MySqlConnection db, PostQueue queue, string tenantId,
+        CreatePostRequest body, DateTime? publishAt)
+    {
+        var jobId = Guid.CreateVersion7().ToString();
+        var status = publishAt is null ? "Queued" : "Scheduled";
+        await db.ExecuteAsync("sp_job_add", new
+        {
+            p_job_id = jobId, p_tenant_id = tenantId, p_status = status, p_publish_at = publishAt,
+            p_request = JsonSerializer.Serialize(body, Web)
+        }, commandType: CommandType.StoredProcedure);
+        if (publishAt is null) await queue.Jobs.Writer.WriteAsync(new(jobId, tenantId, body));
+        return Results.Json(new { jobId, status }, statusCode: 202);
+    }
+
+    private static Task<JobRow?> FindAsync(MySqlConnection db, string tenantId, string id) =>
+        db.QuerySingleOrDefaultAsync<JobRow?>("sp_job_get",
+            new { p_tenant_id = tenantId, p_job_id = id }, commandType: CommandType.StoredProcedure);
+
+    // posts again only to the accounts that did not succeed
+    private static async Task<IResult> Retry(string id, ClaimsPrincipal user, MySqlConnection db, PostQueue queue)
+    {
+        var tenantId = Tenant(user);
+        if (tenantId is null) return Results.StatusCode(403);
+        var row = await FindAsync(db, tenantId, id);
+        if (row?.RequestJson is null) return Results.NotFound();
+        if (row.Status is not ("Failed" or "Partial" or "Interrupted"))
+            return Results.Conflict(new { error = "NOTHING_TO_RETRY" });
+
+        var done = JsonSerializer.Deserialize<List<TargetResult>>(row.ResultJson ?? "[]", Web)!
+            .Where(r => r.Success).Select(r => r.AccountId).ToHashSet();
+        var body = JsonSerializer.Deserialize<CreatePostRequest>(row.RequestJson, Web)!;
+        var left = body.Platforms!.Where(t => !done.Contains(t.AccountId)).ToList();
+        return await AddAsync(db, queue, tenantId, body with { Platforms = left, PublishAt = null }, null);
+    }
+
+    private static async Task<IResult> Cancel(string id, ClaimsPrincipal user, MySqlConnection db)
+    {
+        var tenantId = Tenant(user);
+        if (tenantId is null) return Results.StatusCode(403);
+        var n = await db.ExecuteScalarAsync<int>("sp_job_cancel",
+            new { p_tenant_id = tenantId, p_job_id = id }, commandType: CommandType.StoredProcedure);
+        return n > 0 ? Results.NoContent() : Results.NotFound();
+    }
+
+    private static async Task<IResult> List(ClaimsPrincipal user, MySqlConnection db)
+    {
+        var tenantId = Tenant(user);
+        if (tenantId is null) return Results.StatusCode(403);
+        var rows = await db.QueryAsync<JobRow>("sp_job_list", new { p_tenant_id = tenantId },
+            commandType: CommandType.StoredProcedure);
+        return Results.Ok(rows.Select(View));
+    }
+
+    private static async Task<IResult> Get(string id, ClaimsPrincipal user, MySqlConnection db)
+    {
+        var tenantId = Tenant(user);
+        if (tenantId is null) return Results.StatusCode(403);
+        var row = await FindAsync(db, tenantId, id);
+        return row is null ? Results.NotFound() : Results.Ok(View(row));
+    }
+}
+
+public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : BackgroundService
+{
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        ClearOldFiles();
+        // never retry by itself after a restart: that could post twice
+        using (var scope = scopes.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<MySqlConnection>()
+                .ExecuteAsync("sp_job_fail_unfinished", commandType: CommandType.StoredProcedure);
+        // two jobs at a time, so one large video does not block everyone
+        await Task.WhenAll(ConsumeAsync(stop), ConsumeAsync(stop), ScheduleAsync(stop));
+    }
+
+    // every 30 seconds, move due posts into the queue
+    private async Task ScheduleAsync(CancellationToken stop)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        while (await timer.WaitForNextTickAsync(stop))
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<MySqlConnection>();
+                var due = await db.QueryAsync<DueRow>("sp_job_due", commandType: CommandType.StoredProcedure);
+                foreach (var row in due)
+                {
+                    var claimed = await db.ExecuteScalarAsync<int>("sp_job_claim", new { p_job_id = row.JobId },
+                        commandType: CommandType.StoredProcedure);
+                    if (claimed == 1)
+                        await queue.Jobs.Writer.WriteAsync(new(row.JobId, row.TenantId,
+                            JsonSerializer.Deserialize<CreatePostRequest>(row.RequestJson, Web)!), stop);
+                }
+            }
+            catch (MySqlException ex) { Console.WriteLine($"Scheduler: {ex.Message}"); }
+        }
+    }
+
+    private async Task ConsumeAsync(CancellationToken stop)
+    {
+        await foreach (var job in queue.Jobs.Reader.ReadAllAsync(stop))
+        {
+            using var scope = scopes.CreateScope();
+            var services = scope.ServiceProvider;
+            var db = services.GetRequiredService<MySqlConnection>();
+            var results = new List<TargetResult>();
+            Task Save(string status) => db.ExecuteAsync("sp_job_update", new
+            {
+                p_job_id = job.JobId, p_status = status, p_result = JsonSerializer.Serialize(results, Web)
+            }, commandType: CommandType.StoredProcedure);
+
+            try
+            {
+                await Save("Running");
+                await PublishAsync(services, db, job, results, () => Save("Running"));
+                var ok = results.Count(r => r.Success);
+                await Save(ok == results.Count ? "Done" : ok > 0 ? "Partial" : "Failed");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Job {job.JobId} failed: {ex.GetType().Name}: {ex.Message}");
+                results.Add(new(null, null, false, null, "Publishing stopped. Check the accounts before retrying."));
+                try { await Save("Failed"); } catch (MySqlException) { }
+            }
+        }
+    }
+
+    private static async Task PublishAsync(IServiceProvider services, MySqlConnection db, PostJob job,
+        List<TargetResult> results, Func<Task> progress)
+    {
+        var body = job.Request;
+        var store = services.GetRequiredService<IMediaStore>();
+        var prot = services.GetRequiredService<TokenProtector>();
+        var providers = services.GetServices<ISocialProvider>().ToList();
+        var urls = new List<string>(body.MediaUrls ?? []);
+        string? videoPath = null, problem = null;
+
+        var mediaIds = new List<string>(body.MediaIds ?? []);
+        // a Drive share link is a web page, so fetch the real file first
+        foreach (var link in urls.ToList())
+        {
+            if (DriveImport.FileId(link) is not { } driveId) continue;
+            urls.Remove(link);
+            var (imported, error) = await DriveImport.RunAsync(
+                services.GetRequiredService<IHttpClientFactory>(), store, db, job.TenantId, driveId);
+            if (imported is null) problem = error;
+            else mediaIds.Add(imported);
+        }
+
+        foreach (var mediaId in mediaIds)
+        {
+            var media = await MediaEndpoints.FindAsync(db, mediaId);
+            if (media is null || media.TenantId != job.TenantId) { problem = "Uploaded file not found."; break; }
+            if (media.ContentType == "video/mp4")
+            {
+                videoPath = await MediaEndpoints.LocalPathAsync(store, media);
+                if (videoPath is null) problem = "Uploaded file not found.";
+                else (videoPath, problem) = await VideoPrep.RunAsync(videoPath, body.Story);
+            }
+            else
+            {
+                // photos still use a public link
+                var link = services.GetRequiredService<MediaLinks>().Create(media);
+                (problem, _) = await MediaEndpoints.CheckLinkAsync(
+                    services.GetRequiredService<IHttpClientFactory>(), link);
+                urls.Add(link);
+            }
+        }
+        var content = new PostContent(body.Content?.Trim() ?? "", urls, body.Story, videoPath);
+
+        foreach (var target in body.Platforms!.DistinctBy(t => t.AccountId))
+        {
+            var row = target.AccountId is null ? null
+                : await SocialEndpoints.FindAccount(db, job.TenantId, target.AccountId);
+            var provider = providers.FirstOrDefault(p =>
+                string.Equals(p.Platform, row?.Platform, StringComparison.OrdinalIgnoreCase));
+            PublishResult result;
+
+            if (problem is not null) result = PublishResult.Fail(problem);
+            else if (row is null || provider is null) result = PublishResult.Fail("Account not found.");
+            else
+            {
+                try
+                {
+                    result = await provider.PublishAsync(row.ExternalId,
+                        SocialEndpoints.Open(prot, job.TenantId, row), content);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Publish failed: {ex.GetType().Name}: {ex.Message}");
+                    result = PublishResult.Fail($"{ex.GetType().Name}. Check the account before retrying.");
+                }
+            }
+            results.Add(new(target.AccountId, row?.Platform, result.Success, result.PostId, result.Error));
+            await progress();
+        }
+    }
+
+    private static void ClearOldFiles()
+    {
+        if (!Directory.Exists(MediaEndpoints.CacheDir)) return;
+        foreach (var file in Directory.GetFiles(MediaEndpoints.CacheDir))
+            if (File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddDays(-1)) File.Delete(file);
+    }
+}

@@ -200,7 +200,7 @@ public static class AuthEndpoints
             await IssueSessionAsync(db, tokens, http, user.UserId, user.TenantId, user.Role, user.Stamp);
         }
 
-        return Results.Redirect("/api/auth/me"); // later: redirect to the Angular app
+        return Results.Redirect("/"); // later: redirect to the Angular app
     }
 
     // ---------- Helpers ----------
