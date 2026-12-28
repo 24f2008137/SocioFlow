@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, ViewEncapsulation, computed, inject, signal } from '@angular/core';
 import { HttpClient, HttpEventType } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { Subscription, firstValueFrom, timeout } from 'rxjs';
@@ -10,40 +10,122 @@ const MB = 1024 * 1024;
   selector: 'app-new-post',
   imports: [RouterLink],
   host: { '(window:beforeunload)': 'warn($event)' },
+  encapsulation: ViewEncapsulation.None,
+  styles: `
+    main:has(app-new-post) { max-width: 1150px; }
+    .composer { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 1rem; align-items: start; }
+    .chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+    .chips button { background: #fff; color: #18181b; border: 1px solid #e4e4e7; }
+    .chips button.on { border-color: #18181b; background: #18181b; color: #fff; }
+    .phone { border: 1px solid #e4e4e7; border-radius: 14px; overflow: hidden; background: #fff; }
+    .phone header { background: none; color: inherit; padding: .7rem .9rem; justify-content: flex-start; font-weight: 600; }
+    .media { display: grid; place-items: center; min-height: 220px; background: #f4f4f5; position: relative; overflow: hidden; }
+    .media img, .media video { width: 100%; max-height: 420px; object-fit: contain; position: relative; }
+    .media.story { aspect-ratio: 9 / 16; }
+    .media.story img, .media.story video { height: 100%; max-height: none; }
+    .media .blur { position: absolute; inset: 0; background-size: cover; background-position: center; filter: blur(18px); }
+    .phone.yt { margin-top: 1rem; }
+    .media.wide { aspect-ratio: 16 / 9; min-height: 0; background: #000; }
+    .media.wide video { height: 100%; }
+    .caption { padding: .7rem .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (max-width: 1000px) { .composer { grid-template-columns: 1fr; } }
+  `,
   template: `
-    <div class="card">
-      <h2>Create post</h2>
-      @for (a of accounts(); track a.accountId) {
-        <label class="check"><input type="checkbox" (change)="toggle(a.accountId)">
-          {{ a.platform }}: {{ a.displayName }}</label>
-      } @empty { <p>Connect an account first.</p> }
-      <label class="check"><input type="checkbox" (change)="story.set($any($event.target).checked); check()">
-        Post as a story (no caption)</label>
-      <textarea #text rows="4" placeholder="Caption"></textarea>
-      <input type="file" accept="image/jpeg,video/mp4" (change)="pick($any($event.target).files[0])">
-      @if (file(); as f) { <p class="muted">{{ f.name }} · {{ size(f) }}</p> }
-      @if (problem()) { <p><span class="badge bad">{{ problem() }}</span></p> }
-      <input #url type="url" placeholder="Or a public .jpg, .mp4 or Google Drive link">
-      <label>Schedule (optional, up to 6 days)<input #when type="datetime-local"></label>
-      <p class="muted">JPEG up to 4 MB. MP4 up to 300 MB, or 100 MB and 60 seconds for stories.</p>
-      <button [disabled]="busy() || !selected().length || !!problem()"
-        (click)="publish(text.value, url.value, when.value)">
-        {{ busy() ? 'Working…' : when.value ? 'Schedule' : 'Publish' }}</button>
-    </div>
-
-    @if (step()) {
-      <div class="card">
-        <p><strong>{{ step() }}</strong></p>
-        @if (busy()) {
-          @if (percent() !== null) { <progress max="100" [value]="percent()"></progress> }
-          @else { <progress></progress> }
-          <p class="muted">{{ elapsed() }} seconds</p>
+    <h2>Create post</h2>
+    <div class="composer">
+      <div>
+        <div class="card">
+          <strong>Accounts</strong>
+          <div class="chips">
+            @for (a of accounts(); track a.accountId) {
+              <button type="button" [class.on]="selected().includes(a.accountId)" (click)="toggle(a.accountId)">
+                {{ a.platform }} · {{ a.displayName }}</button>
+            } @empty { <span class="muted">Connect an account first.</span> }
+          </div>
+          <strong>Post type</strong>
+          <div class="chips">
+            <button type="button" [class.on]="!story()" (click)="story.set(false); check()">Feed / Reel</button>
+            <button type="button" [class.on]="story()" (click)="story.set(true); check()">Story</button>
+          </div>
+          <strong>Content</strong>
+          <input type="file" accept="image/jpeg,video/mp4" (change)="pick($any($event.target).files[0])">
+          @if (file(); as f) { <p class="muted">{{ f.name }} · {{ size(f) }}</p> }
+          @if (problem()) { <p><span class="badge bad">{{ problem() }}</span></p> }
+          <input #url type="url" placeholder="Or a public .jpg, .mp4 or Google Drive link">
+          <textarea #text rows="5" maxlength="2200" [disabled]="story()" placeholder="Write your post…"
+            (input)="caption.set(text.value)"></textarea>
+          <div class="muted">{{ caption().length }}/2,200 · JPEG up to 20 MB, MP4 up to 1 GB</div>
+        </div>
+        @if (youtube()) {
+          <div class="card">
+            <strong>YouTube</strong>
+            <input maxlength="100" placeholder="Title (first caption line if empty)"
+              (input)="title.set($any($event.target).value)">
+            <strong>Visibility</strong>
+            <div class="chips">
+              @for (v of ['public', 'unlisted', 'private']; track v) {
+                <button type="button" [class.on]="privacy() === v" (click)="privacy.set(v)">{{ v }}</button>
+              }
+            </div>
+            <label class="check"><input type="checkbox" (change)="kids.set($any($event.target).checked)">
+              This video is made for kids</label>
+            @if (story() || (file() && !isVideo())) {
+              <p><span class="badge bad">YouTube takes videos only, not stories or photos.</span></p>
+            }
+          </div>
         }
-        @for (line of lines(); track $index) { <p>{{ line }}</p> }
-        @if (cancel) { <button class="plain" (click)="cancel()">Cancel upload</button> }
-        <a routerLink="/history">View posts</a>
+        <div class="card">
+          <strong>When to post</strong>
+          <div class="chips">
+            <button type="button" [class.on]="!later()" (click)="later.set(false)">Now</button>
+            <button type="button" [class.on]="later()" (click)="later.set(true)">Schedule</button>
+          </div>
+          <input #when type="datetime-local" [hidden]="!later()" (input)="time.set(when.value)">
+          <button [disabled]="busy() || !selected().length || !!problem() || (later() && !time())"
+            (click)="publish(story() ? '' : text.value, url.value, later() ? time() : '')">
+            {{ busy() ? 'Working…' : (later() ? 'Schedule for ' : 'Post now to ') + selected().length + ' account(s)' }}</button>
+        </div>
+        @if (step()) {
+          <div class="card">
+            <p><strong>{{ step() }}</strong></p>
+            @if (busy()) {
+              @if (percent() !== null) { <progress max="100" [value]="percent()"></progress> }
+              @else { <progress></progress> }
+              <p class="muted">{{ elapsed() }} seconds</p>
+            }
+            @for (line of lines(); track $index) { <p>{{ line }}</p> }
+            @if (cancel) { <button class="plain" (click)="cancel()">Cancel upload</button> }
+            <a routerLink="/history">View posts</a>
+          </div>
+        }
       </div>
-    }
+      <div>
+      <div class="phone">
+        <header>Preview · {{ story() ? 'Story' : 'Feed' }}</header>
+        <div class="media" [class.story]="story()">
+          @if (preview(); as src) {
+            @if (isVideo()) { <video [src]="src" controls muted></video> }
+            @else {
+              @if (story()) { <div class="blur" [style.background-image]="'url(' + src + ')'"></div> }
+              <img [src]="src" alt="Selected media">
+            }
+          } @else { <span class="muted">Choose a file to see it here</span> }
+        </div>
+        @if (!story()) { <div class="caption">{{ caption() || 'Your caption appears here' }}</div> }
+      </div>
+      @if (youtube()) {
+        <div class="phone yt">
+          <header>Preview · YouTube</header>
+          <div class="media wide">
+            @if (preview() && isVideo()) { <video [src]="preview()" controls muted></video> }
+            @else { <span class="muted">Choose a video</span> }
+          </div>
+          <div class="caption"><strong>{{ title() || caption().split('\n')[0] || 'New video' }}</strong>
+            <div class="muted">{{ privacy() }}</div></div>
+        </div>
+      }
+      </div>
+    </div>
   `
 })
 export class NewPost {
@@ -58,6 +140,15 @@ export class NewPost {
   percent = signal<number | null>(null);
   elapsed = signal(0);
   busy = signal(false);
+  title = signal('');
+  privacy = signal('public');
+  kids = signal(false);
+  youtube = computed(() => this.accounts().some(a => a.platform === 'YouTube' && this.selected().includes(a.accountId)));
+  caption = signal('');
+  later = signal(false);
+  time = signal('');
+  preview = signal('');
+  isVideo = signal(false);
   cancel: (() => void) | null = null;
 
   constructor() {
@@ -73,7 +164,13 @@ export class NewPost {
 
   size(f: File) { return (f.size / MB).toFixed(1) + ' MB'; }
 
-  pick(f?: File) { this.file.set(f); this.check(); }
+  pick(f?: File) {
+    if (this.preview()) URL.revokeObjectURL(this.preview());
+    this.preview.set(f ? URL.createObjectURL(f) : '');
+    this.isVideo.set(f?.type === 'video/mp4');
+    this.file.set(f);
+    this.check();
+  }
 
   // refuse a bad file before any upload starts
   check() {
@@ -81,7 +178,7 @@ export class NewPost {
     this.problem.set('');
     if (!f) return;
     const video = f.type === 'video/mp4';
-    const max = !video ? 4 : this.story() ? 100 : 300;
+    const max = video ? 1024 : 20;
     if (!video && f.type !== 'image/jpeg') return this.problem.set('Choose a JPEG or MP4 file.');
     if (f.size > max * MB) return this.problem.set(`This file is ${this.size(f)}. The limit is ${max} MB.`);
     if (!video || !this.story()) return;
@@ -116,6 +213,7 @@ export class NewPost {
       const { jobId, status } = await firstValueFrom(
         this.http.post<{ jobId: string; status: string }>('/api/posts', {
           content, story: this.story(), mediaIds,
+          title: this.title(), privacy: this.privacy(), madeForKids: this.kids(),
           mediaUrls: url && !file ? [url] : [],
           publishAt: when ? new Date(when).toISOString() : null,
           platforms: this.selected().map(accountId => ({ accountId }))
@@ -184,12 +282,12 @@ export class NewPost {
     for (let i = 0; i < 600; i++) {
       try {
         const job = await firstValueFrom(this.http.get<{
-          status: string; results: { platform?: string; success: boolean; error?: string }[]
+          status: string; stage?: string; results: { platform?: string; success: boolean; error?: string }[]
         }>(`/api/posts/${jobId}`).pipe(timeout(10_000)));
         misses = 0;
         this.lines.set(job.results.map(x => `${x.platform ?? 'Post'}: ${x.success ? 'posted' : x.error}`));
         if (job.status !== 'Queued' && job.status !== 'Running') return this.step.set(`Finished: ${job.status}`);
-        this.step.set('Publishing… videos can take several minutes.');
+        this.step.set(job.stage ?? 'Waiting to start…');
       } catch (e) {
         if (++misses === 5) throw e;
       }

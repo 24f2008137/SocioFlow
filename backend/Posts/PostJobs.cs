@@ -26,6 +26,7 @@ public record PostJob(string JobId, string TenantId, CreatePostRequest Request);
 
 public class PostQueue
 {
+    public System.Collections.Concurrent.ConcurrentDictionary<string, string> Stages { get; } = new();
     public Channel<PostJob> Jobs { get; } = Channel.CreateUnbounded<PostJob>();
 }
 
@@ -46,8 +47,9 @@ public static class PostEndpoints
     private static string? Tenant(ClaimsPrincipal u) =>
         u.HasClaim("role", "Owner") || u.HasClaim("role", "ApiKey") ? u.FindFirstValue("tenant_id") : null;
 
-    private static object View(JobRow j) => new
+    private static object View(JobRow j, PostQueue? queue = null) => new
     {
+        stage = queue?.Stages.GetValueOrDefault(j.JobId),
         jobId = j.JobId, status = j.Status, createdAt = j.CreatedAt, publishAt = j.PublishAt,
         results = JsonSerializer.Deserialize<List<TargetResult>>(j.ResultJson ?? "[]", Web)
     };
@@ -120,15 +122,15 @@ public static class PostEndpoints
         if (tenantId is null) return Results.StatusCode(403);
         var rows = await db.QueryAsync<JobRow>("sp_job_list", new { p_tenant_id = tenantId },
             commandType: CommandType.StoredProcedure);
-        return Results.Ok(rows.Select(View));
+        return Results.Ok(rows.Select(r => View(r)));
     }
 
-    private static async Task<IResult> Get(string id, ClaimsPrincipal user, MySqlConnection db)
+    private static async Task<IResult> Get(string id, ClaimsPrincipal user, MySqlConnection db, PostQueue queue)
     {
         var tenantId = Tenant(user);
         if (tenantId is null) return Results.StatusCode(403);
         var row = await FindAsync(db, tenantId, id);
-        return row is null ? Results.NotFound() : Results.Ok(View(row));
+        return row is null ? Results.NotFound() : Results.Ok(View(row, queue));
     }
 }
 
@@ -186,8 +188,12 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
 
             try
             {
-                await Save("Running");
-                await PublishAsync(services, db, job, results, () => Save("Running"));
+                var started = await db.ExecuteScalarAsync<int>("sp_job_start", new { p_job_id = job.JobId },
+                    commandType: CommandType.StoredProcedure);
+                if (started == 0) { queue.Stages.TryRemove(job.JobId, out _); continue; } // cancelled while waiting
+
+                await PublishAsync(services, db, job, results, () => Save("Running"),
+                    stage => queue.Stages[job.JobId] = stage);
                 var ok = results.Count(r => r.Success);
                 await Save(ok == results.Count ? "Done" : ok > 0 ? "Partial" : "Failed");
             }
@@ -197,19 +203,21 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
                 results.Add(new(null, null, false, null, "Publishing stopped. Check the accounts before retrying."));
                 try { await Save("Failed"); } catch (MySqlException) { }
             }
+            queue.Stages.TryRemove(job.JobId, out _);
         }
     }
 
     private static async Task PublishAsync(IServiceProvider services, MySqlConnection db, PostJob job,
-        List<TargetResult> results, Func<Task> progress)
+        List<TargetResult> results, Func<Task> progress, Action<string> stage)
     {
         var body = job.Request;
         var store = services.GetRequiredService<IMediaStore>();
         var prot = services.GetRequiredService<TokenProtector>();
         var providers = services.GetServices<ISocialProvider>().ToList();
         var urls = new List<string>(body.MediaUrls ?? []);
-        string? videoPath = null, problem = null;
+        string? videoPath = null, problem = null, preparedPath = null, prepProblem = null;
 
+        stage("Preparing your media");
         var mediaIds = new List<string>(body.MediaIds ?? []);
         // a Drive share link is a web page, so fetch the real file first
         foreach (var link in urls.ToList())
@@ -230,18 +238,23 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
             {
                 videoPath = await MediaEndpoints.LocalPathAsync(store, media);
                 if (videoPath is null) problem = "Uploaded file not found.";
-                else (videoPath, problem) = await VideoPrep.RunAsync(videoPath, body.Story);
             }
             else
             {
                 // photos still use a public link
-                var link = services.GetRequiredService<MediaLinks>().Create(media);
+                var links = services.GetRequiredService<MediaLinks>();
+                var original = await MediaEndpoints.LocalPathAsync(store, media);
+                if (original is null) { problem = "Uploaded file not found."; break; }
+                (var ready, problem) = await VideoPrep.ImageAsync(original, body.Story);
+                if (problem is not null) break;
+                var link = ready == original ? links.Create(media) : links.CreateFor(Path.GetFileName(ready));
                 (problem, _) = await MediaEndpoints.CheckLinkAsync(
                     services.GetRequiredService<IHttpClientFactory>(), link);
                 urls.Add(link);
             }
         }
-        var content = new PostContent(body.Content?.Trim() ?? "", urls, body.Story, videoPath);
+        var content = new PostContent(body.Content?.Trim() ?? "", urls, body.Story, videoPath)
+            { Title = body.Title, Privacy = body.Privacy, MadeForKids = body.MadeForKids };
 
         foreach (var target in body.Platforms!.DistinctBy(t => t.AccountId))
         {
@@ -255,10 +268,21 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
             else if (row is null || provider is null) result = PublishResult.Fail("Account not found.");
             else
             {
+                stage($"Publishing to {row.Platform}. Videos can take several minutes.");
                 try
                 {
-                    result = await provider.PublishAsync(row.ExternalId,
-                        SocialEndpoints.Open(prot, job.TenantId, row), content);
+                    // YouTube takes the original; Facebook and Instagram may need a converted copy
+                    var send = content;
+                    if (row.Platform != "YouTube" && videoPath is not null)
+                    {
+                        if (preparedPath is null)
+                            (preparedPath, prepProblem) = await VideoPrep.RunAsync(videoPath, body.Story);
+                        send = content with { VideoPath = preparedPath };
+                    }
+                    result = row.Platform != "YouTube" && prepProblem is not null
+                        ? PublishResult.Fail(prepProblem)
+                        : await provider.PublishAsync(row.ExternalId,
+                            SocialEndpoints.Open(prot, job.TenantId, row), send);
                 }
                 catch (Exception ex)
                 {

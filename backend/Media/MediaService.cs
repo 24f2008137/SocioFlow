@@ -24,6 +24,14 @@ public class MediaLinks(IConfiguration cfg)
         return Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{id}|{expires}")));
     }
 
+    public string CreateFor(string id)
+    {
+        var expires = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds();
+        var baseUrl = (DevTunnel.Url ?? cfg["Media:PublicBaseUrl"])?.TrimEnd('/')
+            ?? throw new InvalidOperationException("The tunnel is not ready.");
+        return $"{baseUrl}/media/{id}.jpg?exp={expires}&sig={Sign(id, expires)}";
+    }
+
     public string Create(MediaRow media)
     {
         var id = media.MediaId;
@@ -42,8 +50,8 @@ public class MediaLinks(IConfiguration cfg)
 
 public static class MediaEndpoints
 {
-    private const int MaxImageBytes = 4 * 1024 * 1024; // same for both platforms
-    private const long MaxVideoBytes = 300 * 1024 * 1024;
+    private const int MaxImageBytes = 20 * 1024 * 1024; // compressed before publishing
+    private const long MaxVideoBytes = 1024 * 1024 * 1024;
     public static readonly string CacheDir = Path.Combine(Path.GetTempPath(), "socioflow-media");
 
     public static void MapMediaEndpoints(this WebApplication app)
@@ -107,7 +115,7 @@ public static class MediaEndpoints
         var tenantId = user.FindFirstValue("tenant_id");
         if (tenantId is null || !(user.HasClaim("role", "Owner") || user.HasClaim("role", "ApiKey")))
             return Results.StatusCode(403);
-        if (file.Length is 0 or > MaxVideoBytes) return Results.BadRequest(new { error = "VIDEO_MAX_300_MB" });
+        if (file.Length is 0 or > MaxVideoBytes) return Results.BadRequest(new { error = "VIDEO_MAX_1_GB" });
 
         var head = new byte[13];
         int read;
@@ -117,7 +125,7 @@ public static class MediaEndpoints
         var isJpeg = read > 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF;
         var isMp4 = read > 12 && head.AsSpan(4, 4).SequenceEqual("ftyp"u8);
         if (!isJpeg && !isMp4) return Results.BadRequest(new { error = "JPEG_OR_MP4_ONLY" });
-        if (isJpeg && file.Length > MaxImageBytes) return Results.BadRequest(new { error = "IMAGE_MAX_4_MB" });
+        if (isJpeg && file.Length > MaxImageBytes) return Results.BadRequest(new { error = "IMAGE_MAX_20_MB" });
         var type = isJpeg ? "image/jpeg" : "video/mp4";
 
         // keep a local copy, so publishing does not download it from Drive again
@@ -140,6 +148,11 @@ public static class MediaEndpoints
         MySqlConnection db, IMediaStore store, HttpContext http)
     {
         if (!links.IsValid(id, exp, sig)) return Results.NotFound();
+        if (id.Contains('_'))
+        {
+            var local = Path.Combine(MediaEndpoints.CacheDir, Path.GetFileName(id));
+            return File.Exists(local) ? Results.File(local, "image/jpeg") : Results.NotFound();
+        }
         var row = await FindAsync(db, id);
         if (row is null) return Results.NotFound();
 

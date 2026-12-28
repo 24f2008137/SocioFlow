@@ -14,7 +14,8 @@ export interface Account {
   template: `
     <div class="card row">
       <h2>Accounts</h2>
-      <button (click)="connect()">Connect Facebook and Instagram</button>
+      <button (click)="connect('facebook')">Connect Facebook and Instagram</button>
+      <button (click)="connect('youtube')">Connect YouTube</button>
     </div>
     @if (connected) { <p><span class="badge ok">{{ connected }} account(s) connected</span></p> }
     @for (a of accounts(); track a.accountId) {
@@ -37,9 +38,9 @@ export class Accounts {
   }
 
   // renew the login first, because a full page visit cannot do it by itself
-  connect() {
+  connect(platform: string) {
     this.http.post('/api/auth/refresh', {}).subscribe({
-      next: () => location.href = '/api/connect/facebook',
+      next: () => location.href = `/api/connect/${platform}`,
       error: () => location.href = '/login'
     });
   }
