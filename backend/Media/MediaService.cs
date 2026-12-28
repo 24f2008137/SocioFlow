@@ -14,6 +14,12 @@ public class MediaRow
     public string ContentType { get; set; } = "";
 }
 
+public class TenantLimitsRow
+{
+    public int MaxUploadMb { get; set; }
+    public string Status { get; set; } = "";
+}
+
 // Temporary signed links that Meta can fetch without logging in
 public class MediaLinks(IConfiguration cfg)
 {
@@ -50,15 +56,26 @@ public class MediaLinks(IConfiguration cfg)
 
 public static class MediaEndpoints
 {
-    private const int MaxImageBytes = 20 * 1024 * 1024; // compressed before publishing
-    private const long MaxVideoBytes = 1024 * 1024 * 1024;
+    private const long MaxImageBytes = 20L * 1024 * 1024;
+    private const long MaxVideoBytes = 5L * 1024 * 1024 * 1024;
     public static readonly string CacheDir = Path.Combine(Path.GetTempPath(), "socioflow-media");
 
     public static void MapMediaEndpoints(this WebApplication app)
     {
         app.MapPost("/api/media", Upload).RequireAuthorization("UserOrKey").DisableAntiforgery()
-            .WithMetadata(new RequestSizeLimitAttribute(MaxVideoBytes + 1024 * 1024));
+            .WithMetadata(new RequestSizeLimitAttribute(MaxVideoBytes + 32L * 1024 * 1024));
+        app.MapGet("/api/media/config", Config).RequireAuthorization("UserOrKey");
         app.MapMethods("/media/{id}.{ext}", ["GET", "HEAD"], Serve);
+    }
+
+    private static async Task<IResult> Config(ClaimsPrincipal user, MySqlConnection db)
+    {
+        var tenantId = user.FindFirstValue("tenant_id");
+        if (tenantId is null) return Results.StatusCode(403);
+        var row = await db.QuerySingleOrDefaultAsync<TenantLimitsRow>("sp_tenant_upload_limits",
+            new { p_tenant_id = tenantId }, commandType: CommandType.StoredProcedure);
+        if (row is null || row.Status != "Active") return Results.StatusCode(403);
+        return Results.Ok(new { maxImageMb = 20, maxVideoMb = (int)Math.Min(MaxVideoBytes / 1048576, row.MaxUploadMb) });
     }
 
     public static Task<MediaRow?> FindAsync(MySqlConnection db, string id) =>
@@ -89,23 +106,28 @@ public static class MediaEndpoints
     // returns null when the public link really delivers the file
     public static async Task<(string? Problem, long Size)> CheckLinkAsync(IHttpClientFactory httpf, string link)
     {
-        try
+        // a fresh quick tunnel can take a minute for Cloudflare DNS to propagate
+        for (var attempt = 1; ; attempt++)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, link);
-            req.Headers.UserAgent.ParseAdd("SocioFlow-check");
-            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 0);
-            using var res = await httpf.CreateClient("meta")
-                .SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
-            var type = res.Content.Headers.ContentType?.MediaType;
-            Console.WriteLine($"LINK CHECK: {(int)res.StatusCode} {type}");
-            if (res.IsSuccessStatusCode && type is "image/jpeg" or "video/mp4")
-                return (null, res.Content.Headers.ContentRange?.Length ?? 0);
-            return ($"Public link problem: got {(int)res.StatusCode} {type}. Check the tunnel.", 0);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            Console.WriteLine($"LINK CHECK failed: {ex.Message}");
-            return ("Public link could not be reached. Check the tunnel.", 0);
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, link);
+                req.Headers.UserAgent.ParseAdd("SocioFlow-check");
+                req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 0);
+                using var res = await httpf.CreateClient("meta")
+                    .SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+                var type = res.Content.Headers.ContentType?.MediaType;
+                Console.WriteLine($"LINK CHECK: {(int)res.StatusCode} {type}");
+                if (res.IsSuccessStatusCode && type is "image/jpeg" or "video/mp4")
+                    return (null, res.Content.Headers.ContentRange?.Length ?? 0);
+                return ($"Public link problem: got {(int)res.StatusCode} {type}. Check the tunnel.", 0);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                Console.WriteLine($"LINK CHECK failed ({attempt}/3): {ex.Message}");
+                if (attempt == 3) return ("Public link could not be reached. Check the tunnel.", 0);
+                await Task.Delay(TimeSpan.FromSeconds(10));
+            }
         }
     }
 
@@ -115,7 +137,15 @@ public static class MediaEndpoints
         var tenantId = user.FindFirstValue("tenant_id");
         if (tenantId is null || !(user.HasClaim("role", "Owner") || user.HasClaim("role", "ApiKey")))
             return Results.StatusCode(403);
-        if (file.Length is 0 or > MaxVideoBytes) return Results.BadRequest(new { error = "VIDEO_MAX_1_GB" });
+
+        var limits = await db.QuerySingleOrDefaultAsync<TenantLimitsRow>("sp_tenant_upload_limits",
+            new { p_tenant_id = tenantId }, commandType: CommandType.StoredProcedure);
+        if (limits is null || limits.Status != "Active") return Results.StatusCode(403);
+        var maxUploadBytes = Math.Min(MaxVideoBytes, (long)limits.MaxUploadMb * 1048576L);
+        if (file.Length is 0 or > MaxVideoBytes)
+            return Results.Json(new { error = "VIDEO_TOO_LARGE" }, statusCode: 413);
+        if (file.Length > maxUploadBytes)
+            return Results.Json(new { error = "UPLOAD_PLAN_LIMIT", maxVideoMb = maxUploadBytes / 1048576 }, statusCode: 413);
 
         var head = new byte[13];
         int read;
@@ -134,12 +164,26 @@ public static class MediaEndpoints
         var path = Path.Combine(CacheDir, id);
         await using (var local = File.Create(path)) await file.CopyToAsync(local);
 
-        string fileId;
-        await using (var stream = File.OpenRead(path))
-            fileId = await store.UploadAsync(stream, type, $"socioflow-{id}.{(isJpeg ? "jpg" : "mp4")}");
-        await db.ExecuteAsync("sp_media_add",
-            new { p_media_id = id, p_tenant_id = tenantId, p_file_id = fileId, p_content_type = type },
-            commandType: CommandType.StoredProcedure);
+        string? fileId = null;
+        try
+        {
+            await using (var stream = File.OpenRead(path))
+                fileId = await store.UploadAsync(stream, type, $"socioflow-{id}.{(isJpeg ? "jpg" : "mp4")}");
+            await db.ExecuteAsync("sp_media_add",
+                new { p_media_id = id, p_tenant_id = tenantId, p_file_id = fileId, p_content_type = type, p_size_bytes = file.Length },
+                commandType: CommandType.StoredProcedure);
+        }
+        catch (MySqlException ex)
+        {
+            if (fileId is not null) try { await store.DeleteAsync(fileId); } catch { }
+            try { File.Delete(path); } catch { }
+            if (ex.Message.Contains("UPLOAD_PLAN_LIMIT"))
+                return Results.Json(new { error = "UPLOAD_PLAN_LIMIT" }, statusCode: 413);
+            if (ex.Message.Contains("STORAGE_QUOTA_EXCEEDED"))
+                return Results.Json(new { error = "STORAGE_QUOTA_EXCEEDED" }, statusCode: 403);
+            throw;
+        }
+
         return Results.Json(new { mediaId = id }, statusCode: 201);
     }
 

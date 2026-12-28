@@ -54,7 +54,7 @@ const MB = 1024 * 1024;
           <input #url type="url" placeholder="Or a public .jpg, .mp4 or Google Drive link">
           <textarea #text rows="5" maxlength="2200" [disabled]="story()" placeholder="Write your post…"
             (input)="caption.set(text.value)"></textarea>
-          <div class="muted">{{ caption().length }}/2,200 · JPEG up to 20 MB, MP4 up to 1 GB</div>
+          <div class="muted">{{ caption().length }}/2,200 · JPEG up to {{ maxImageMb() }} MB, MP4 up to {{ fmtMb(maxVideoMb()) }}</div>
         </div>
         @if (youtube()) {
           <div class="card">
@@ -150,11 +150,16 @@ export class NewPost {
   preview = signal('');
   isVideo = signal(false);
   cancel: (() => void) | null = null;
+  maxVideoMb = signal(5120);
+  maxImageMb = signal(20);
 
   constructor() {
     this.http.get<Account[]>('/api/accounts').subscribe({
       next: list => this.accounts.set(list),
       error: () => this.step.set('Could not load accounts. Is the backend running?')
+    });
+    this.http.get<{ maxImageMb: number; maxVideoMb: number }>('/api/media/config').subscribe({
+      next: c => { this.maxVideoMb.set(c.maxVideoMb); this.maxImageMb.set(c.maxImageMb); }
     });
   }
 
@@ -162,7 +167,8 @@ export class NewPost {
     this.selected.update(ids => ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]);
   }
 
-  size(f: File) { return (f.size / MB).toFixed(1) + ' MB'; }
+  fmtMb(mb: number) { return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`; }
+  size(f: File) { return (f.size / MB) >= 1024 ? this.fmtMb(f.size / MB) : (f.size / MB).toFixed(1) + ' MB'; }
 
   pick(f?: File) {
     if (this.preview()) URL.revokeObjectURL(this.preview());
@@ -178,9 +184,9 @@ export class NewPost {
     this.problem.set('');
     if (!f) return;
     const video = f.type === 'video/mp4';
-    const max = video ? 1024 : 20;
+    const max = video ? this.maxVideoMb() : this.maxImageMb();
     if (!video && f.type !== 'image/jpeg') return this.problem.set('Choose a JPEG or MP4 file.');
-    if (f.size > max * MB) return this.problem.set(`This file is ${this.size(f)}. The limit is ${max} MB.`);
+    if (f.size > max * MB) return this.problem.set(`This file is ${this.size(f)}. The limit is ${this.fmtMb(max)}.`);
     if (!video || !this.story()) return;
     const probe = document.createElement('video');
     probe.preload = 'metadata';
@@ -230,15 +236,24 @@ export class NewPost {
   }
 
   private explain(e: any) {
-    if (e.error?.error) return e.error.error;
-    if (e.name === 'TimeoutError') return 'The server stopped responding. Check that it is running, then try again.';
+    const code = e.error?.error;
+    const codes: Record<string, string> = {
+      VIDEO_TOO_LARGE: 'Video is larger than 5 GB.',
+      UPLOAD_PLAN_LIMIT: `Your plan allows uploads up to ${this.fmtMb(this.maxVideoMb())}.`,
+      STORAGE_QUOTA_EXCEEDED: 'Your storage quota is full. Delete old uploads or upgrade.',
+      POST_QUOTA_EXCEEDED: 'Monthly post limit reached for your plan.',
+      SCHEDULE_LIMIT_REACHED: 'Scheduled post limit reached for your plan.',
+      TENANT_INACTIVE: 'Your account is inactive.'
+    };
+    if (code) return codes[code] ?? code;
+    if (e.name === 'TimeoutError') return 'Upload timed out. Check your connection and try again.';
     if (e.status === 0 || e.status >= 500) return 'Cannot reach the server.';
     if (e.status === 400 || e.status === 413) return 'The server refused this file. It may be too large.';
     if (e.status === 401) return 'Please sign in again.';
     return e.message ?? 'Something went wrong.';
   }
 
-  // gives up if nothing moves: 60 s while sending, 15 min while the server saves
+  // gives up if nothing moves: 2 min while sending, 45 min while the server saves to Drive
   private upload(file: File) {
     const form = new FormData();
     form.append('file', file);
@@ -257,7 +272,7 @@ export class NewPost {
         timer = setTimeout(() => stop({ name: 'TimeoutError' }), ms);
       };
       this.cancel = () => stop({ message: 'Upload cancelled.' });
-      wait(60_000);
+      wait(120_000);
       request = this.http.post<{ mediaId: string }>('/api/media', form,
         { reportProgress: true, observe: 'events' }).subscribe({
         next: e => {
@@ -265,7 +280,7 @@ export class NewPost {
             const done = e.loaded >= e.total;
             this.percent.set(done ? null : Math.round(100 * e.loaded / e.total));
             if (done) this.step.set('Saving to Drive…');
-            wait(done ? 900_000 : 60_000);
+            wait(done ? 2_700_000 : 120_000);
           } else if (e.type === HttpEventType.Response) {
             stop();
             resolve(e.body!.mediaId);
@@ -279,7 +294,7 @@ export class NewPost {
   private async watch(jobId: string) {
     this.percent.set(null);
     let misses = 0;
-    for (let i = 0; i < 600; i++) {
+    for (let i = 0; i < 1200; i++) {
       try {
         const job = await firstValueFrom(this.http.get<{
           status: string; stage?: string; results: { platform?: string; success: boolean; error?: string }[]

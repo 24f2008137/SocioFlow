@@ -1,13 +1,15 @@
 <div class="shell">
   <aside>
     <strong class="brand">SocioFlow</strong>
-    @if (!router.url.startsWith('/login')) {
+    @if (!router.url.startsWith('/login') && !router.url.startsWith('/signup') &&
+    !router.url.startsWith('/verify-email')) {
     <nav>
       <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Dashboard</a>
       <a routerLink="/accounts" routerLinkActive="active">Accounts</a>
       <a routerLink="/post" routerLinkActive="active">Create post</a>
       <a routerLink="/history" routerLinkActive="active">Posts</a>
       <a routerLink="/keys" routerLinkActive="active">API keys</a>
+      <a routerLink="/security" routerLinkActive="active">Security</a>
       <button class="plain" (click)="logout()">Log out</button>
       <button class="plain" (click)="logoutAll()">Log out everywhere</button>
     </nav>

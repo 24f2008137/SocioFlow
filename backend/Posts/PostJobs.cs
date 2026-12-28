@@ -200,7 +200,7 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
             catch (Exception ex)
             {
                 Console.WriteLine($"Job {job.JobId} failed: {ex.GetType().Name}: {ex.Message}");
-                results.Add(new(null, null, false, null, "Publishing stopped. Check the accounts before retrying."));
+                results.Add(new(null, null, false, null, $"Publishing stopped: {ex.Message}"));
                 try { await Save("Failed"); } catch (MySqlException) { }
             }
             queue.Stages.TryRemove(job.JobId, out _);
@@ -247,10 +247,19 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
                 if (original is null) { problem = "Uploaded file not found."; break; }
                 (var ready, problem) = await VideoPrep.ImageAsync(original, body.Story);
                 if (problem is not null) break;
-                var link = ready == original ? links.Create(media) : links.CreateFor(Path.GetFileName(ready));
-                (problem, _) = await MediaEndpoints.CheckLinkAsync(
-                    services.GetRequiredService<IHttpClientFactory>(), link);
-                urls.Add(link);
+                try
+                {
+                    var link = ready == original ? links.Create(media) : links.CreateFor(Path.GetFileName(ready));
+                    (problem, _) = await MediaEndpoints.CheckLinkAsync(
+                        services.GetRequiredService<IHttpClientFactory>(), link);
+                    if (problem is not null) break;
+                    urls.Add(link);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+                {
+                    problem = "Media link tunnel is not ready (" + ex.Message + "). Set Media:PublicBaseUrl or wait for TUNNEL READY, then retry.";
+                    break;
+                }
             }
         }
         var content = new PostContent(body.Content?.Trim() ?? "", urls, body.Story, videoPath)

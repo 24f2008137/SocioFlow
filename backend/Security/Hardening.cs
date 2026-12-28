@@ -17,7 +17,11 @@ public static class Hardening
                 var post = HttpMethods.IsPost(http.Request.Method);
                 var (group, perMinute) = path switch
                 {
-                    "/api/auth/login" or "/api/auth/register" => ("signin", 10),
+                    "/api/auth/login" or "/api/auth/login/2fa" or "/api/auth/register"
+                        or "/api/auth/forgot-password" or "/api/auth/reset-password"
+                        or "/api/auth/verify-email" or "/api/auth/resend-verification" => ("signin", 15),
+                    "/api/auth/2fa/setup" or "/api/auth/2fa/enable" or "/api/auth/2fa/disable"
+                        or "/api/auth/change-password" => ("twofa", 20),
                     "/api/media" or "/api/posts" or "/api/keys" when post => ("write", 30),
                     _ => ("", 0)
                 };

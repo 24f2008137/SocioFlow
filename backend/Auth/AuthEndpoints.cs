@@ -58,9 +58,8 @@ public static class AuthEndpoints
         })).RequireAuthorization();
     }
 
-    // ---------- Endpoints ----------
-
-    private static async Task<IResult> Register(RegisterRequest req, MySqlConnection db)
+    private static async Task<IResult> Register(RegisterRequest req, MySqlConnection db,
+        EmailSender mail, IConfiguration cfg)
     {
         var business = req.BusinessName?.Trim() ?? "";
         var fullName = req.FullName?.Trim() ?? "";
@@ -79,16 +78,19 @@ public static class AuthEndpoints
 
         if (errors.Count > 0) return Results.ValidationProblem(errors);
 
+        var userId = NewId();
+        var tenantId = NewId();
+
         try
         {
             await ExecAsync(db, "sp_auth_register_owner", new
             {
-                p_tenant_id = NewId(),
+                p_tenant_id = tenantId,
                 p_name = business,
                 p_slug = MakeSlug(business),
                 p_time_zone = timeZone,
                 p_contact_email = email,
-                p_user_id = NewId(),
+                p_user_id = userId,
                 p_email = email,
                 p_password_hash = PasswordHasher.Hash(password),
                 p_full_name = fullName,
@@ -100,7 +102,11 @@ public static class AuthEndpoints
             return Results.Conflict(new { error = "EMAIL_IN_USE" });
         }
 
-        return Results.Json(new { message = "Registered. Please verify your email." }, statusCode: 201);
+        await AuthSecurityEndpoints.SendEmailTokenAsync(db, userId, email, "EmailVerification",
+            "Verify your SocioFlow email", "Welcome to SocioFlow! Click below to verify your email address.",
+            cfg["App:PublicUrl"] ?? "https://localhost:4200", "/verify-email?token=", mail, 24);
+
+        return Results.Json(new { message = "Registered. Check your inbox for a verification email." }, statusCode: 201);
     }
 
     private static async Task<IResult> Login(LoginRequest req, MySqlConnection db, TokenService tokens, HttpContext http)
@@ -128,9 +134,17 @@ public static class AuthEndpoints
         if (user.Status != "Active") return Error("ACCOUNT_DISABLED", 403);
         if (IsSuspended(user)) return Error("BUSINESS_SUSPENDED", 403);
 
-        // 2FA is not built yet, so refuse rather than skip it
-        if (user.TwoFactorEnabled || user.Role == "PlatformAdmin")
-            return Error("TWO_FACTOR_REQUIRED", 403);
+        if (user.TwoFactorEnabled)
+        {
+            var pending = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("sub", user.UserId), new Claim("kind", "2fa")], "External"));
+            await http.SignInAsync("External", pending, new AuthenticationProperties
+            {
+                ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5),
+                IsPersistent = false
+            });
+            return Results.Ok(new { twoFactorRequired = true });
+        }
 
         await ExecAsync(db, "sp_auth_clear_login_failures", new { p_user_id = user.UserId });
         await IssueSessionAsync(db, tokens, http, user.UserId, user.TenantId, user.Role, user.Stamp);
@@ -194,13 +208,25 @@ public static class AuthEndpoints
             if (user.GoogleSub != null && user.GoogleSub != sub) return Error("GOOGLE_ACCOUNT_MISMATCH", 403);
             if (user.Status is not ("Active" or "PendingVerification")) return Error("ACCOUNT_DISABLED", 403);
             if (IsSuspended(user)) return Error("BUSINESS_SUSPENDED", 403);
-            if (user.TwoFactorEnabled) return Error("TWO_FACTOR_REQUIRED", 403);
 
             await ExecAsync(db, "sp_auth_link_google_account", new { p_user_id = user.UserId, p_google_sub = sub });
+
+            if (user.TwoFactorEnabled)
+            {
+                var pending = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim("sub", user.UserId), new Claim("kind", "2fa")], "External"));
+                await http.SignInAsync("External", pending, new AuthenticationProperties
+                {
+                    ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(5),
+                    IsPersistent = false
+                });
+                return Results.Redirect("/login?twofa=1");
+            }
+
             await IssueSessionAsync(db, tokens, http, user.UserId, user.TenantId, user.Role, user.Stamp);
         }
 
-        return Results.Redirect("/"); // later: redirect to the Angular app
+        return Results.Redirect("/");
     }
 
     // ---------- Helpers ----------
@@ -261,9 +287,10 @@ public static class AuthEndpoints
     private static Task<UserRow?> FindUserAsync(MySqlConnection db, string procedure, object args) =>
         db.QuerySingleOrDefaultAsync<UserRow?>(procedure, args, commandType: CommandType.StoredProcedure);
 
-    private static async Task IssueSessionAsync(MySqlConnection db, TokenService tokens, HttpContext http,
+    internal static async Task IssueSessionAsync(MySqlConnection db, TokenService tokens, HttpContext http,
         string userId, string? tenantId, string role, string stamp)
     {
+        await http.SignOutAsync("External");
         var access = tokens.CreateAccessToken(userId, tenantId, role, stamp);
         var (refresh, refreshHash) = TokenService.NewRefreshToken();
 
@@ -277,7 +304,6 @@ public static class AuthEndpoints
         });
 
         SetAuthCookies(http.Response, access, refresh);
-
     }
 
     private static CookieOptions AuthCookie(string path, SameSiteMode sameSite, TimeSpan lifetime) => new()
