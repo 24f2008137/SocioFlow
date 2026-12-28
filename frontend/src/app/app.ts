@@ -14,4 +14,10 @@ export class App {
   logout() {
     this.http.post('/api/auth/logout', {}).subscribe(() => this.router.navigateByUrl('/login'));
   }
+  
+  logoutAll() {
+  if (!confirm('Sign out on every device?')) return;
+  this.http.post('/api/auth/logout-all', {}).subscribe(() => this.router.navigateByUrl('/login'));
 }
+}
+

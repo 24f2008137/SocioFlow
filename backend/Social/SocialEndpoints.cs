@@ -30,7 +30,7 @@ public class AccountTokenRow
 public record PostTarget(string? AccountId, string? Platform);
 public record CreatePostRequest(string? Content, List<string>? MediaUrls, List<PostTarget>? Platforms,
     List<string>? MediaIds = null, bool Story = false,
-    DateTime? PublishAt = null);
+    DateTime? PublishAt = null, string? Title = null, string? Privacy = null, bool MadeForKids = false);
 public record TargetResult(string? AccountId, string? Platform, bool Success, string? PostId, string? Error);
 
 // All routes live here. Adding an app does not change this file.

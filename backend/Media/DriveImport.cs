@@ -6,7 +6,7 @@ using MySqlConnector;
 // Turns a public Google Drive share link into a normal upload
 public static class DriveImport
 {
-    private const long MaxImage = 4 * 1024 * 1024, MaxVideo = 300 * 1024 * 1024;
+    private const long MaxImage = 20 * 1024 * 1024, MaxVideo = 1024 * 1024 * 1024;
 
     public static string? FileId(string link)
     {
@@ -39,7 +39,7 @@ public static class DriveImport
                 while ((n = await source.ReadAsync(buffer)) > 0)
                 {
                     await local.WriteAsync(buffer.AsMemory(0, n));
-                    if (local.Length > MaxVideo) return (null, "Drive file is larger than 300 MB.");
+                    if (local.Length > MaxVideo) return (null, "Drive file is larger than 1 GB.");
                 }
             }
 
@@ -49,7 +49,7 @@ public static class DriveImport
             var isJpeg = read > 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF;
             var isMp4 = read > 12 && head.AsSpan(4, 4).SequenceEqual("ftyp"u8);
             if (!isJpeg && !isMp4) return (null, "Drive file must be a JPEG or MP4.");
-            if (isJpeg && file.Length > MaxImage) return (null, "Images must be 4 MB or less.");
+            if (isJpeg && file.Length > MaxImage) return (null, "Images must be 20 MB or less.");
 
             file.Position = 0;
             var type = isJpeg ? "image/jpeg" : "video/mp4";

@@ -101,9 +101,17 @@ builder.Services.AddSingleton<PostQueue>();
 builder.Services.AddHostedService<PostWorker>();
 
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(
-    o => o.MultipartBodyLengthLimit = 310L * 1024 * 1024);
+    o => o.MultipartBodyLengthLimit = 1100L * 1024 * 1024);
+
+builder.Services.AddSingleton<YouTubeProvider>();
+builder.Services.AddSingleton<ISocialProvider>(s => s.GetRequiredService<YouTubeProvider>());
+builder.Services.AddSingleton<IConnectProvider>(s => s.GetRequiredService<YouTubeProvider>());
+
+builder.AddHardening();
 
 var app = builder.Build();
+
+app.UseHardening();
 
 if (app.Environment.IsDevelopment())
 {
@@ -121,6 +129,8 @@ app.MapGet("/health/db", async (MySqlConnection db) =>
         db, "sp_health_show_tables", commandType: System.Data.CommandType.StoredProcedure) }));
 
 app.MapAuthEndpoints();
+
+app.MapLogoutAll();
 
 app.MapSocialEndpoints();
 

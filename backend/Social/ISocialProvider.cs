@@ -3,6 +3,10 @@ public record PostContent(string Text, IReadOnlyList<string> MediaUrls, bool Sto
 {
     public bool IsVideo => VideoPath is not null || (MediaUrls.Count == 1 &&
         MediaUrls[0].Split('?')[0].EndsWith(".mp4", StringComparison.OrdinalIgnoreCase));
+    // used by YouTube only
+    public string? Title { get; init; }
+    public string? Privacy { get; init; }
+    public bool MadeForKids { get; init; }
     public int MediaCount => MediaUrls.Count + (VideoPath is null ? 0 : 1);
 }
 public record PublishResult(bool Success, string? PostId, string? Error)

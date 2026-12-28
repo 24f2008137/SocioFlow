@@ -1,7 +1,7 @@
 <div class="shell">
-<aside>
-  <strong class="brand">SocioFlow</strong>
-  @if (!router.url.startsWith('/login')) {
+  <aside>
+    <strong class="brand">SocioFlow</strong>
+    @if (!router.url.startsWith('/login')) {
     <nav>
       <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Dashboard</a>
       <a routerLink="/accounts" routerLinkActive="active">Accounts</a>
@@ -9,8 +9,9 @@
       <a routerLink="/history" routerLinkActive="active">Posts</a>
       <a routerLink="/keys" routerLinkActive="active">API keys</a>
       <button class="plain" (click)="logout()">Log out</button>
+      <button class="plain" (click)="logoutAll()">Log out everywhere</button>
     </nav>
-  }
-</aside>
-<main><router-outlet /></main>
+    }
+  </aside>
+  <main><router-outlet /></main>
 </div>
