@@ -1869,6 +1869,59 @@ sf-platform svg { width: 16px; height: 16px; }
 .cap-foot .faint { font-size: .71rem; }
 .cap-foot .cap-count { margin-left: 0; }
 
+/* --------------------------------------------------- per-account settings */
+.acc-row { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin-bottom: .5rem; }
+.acc-row.open { border-color: var(--border-strong); }
+.acc-head {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  width: 100%;
+  padding: .5rem .65rem;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  border-radius: var(--radius);
+}
+.acc-head:hover { background: var(--surface-hover); }
+.acc-head sf-platform svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.acc-count { font-size: .72rem; font-weight: 700; color: var(--faint); flex: none; }
+.acc-count.bad { color: var(--danger); }
+.acc-handle {
+  flex: 1;
+  min-width: 0;
+  font-size: .82rem;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acc-chev { width: 15px; height: 15px; color: var(--faint); flex: none; transition: transform .16s var(--ease); }
+.acc-chev.up { transform: rotate(180deg); }
+.acc-body {
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+  padding: .15rem .65rem .7rem;
+  border-top: 1px solid var(--border);
+  margin-top: .1rem;
+  padding-top: .6rem;
+}
+.acc-field { display: flex; flex-direction: column; gap: .35rem; }
+.acc-label { font-size: .74rem; font-weight: 700; color: var(--ink-2); letter-spacing: .01em; }
+.acc-seg { margin: 0; }
+.acc-seg button:disabled { opacity: .4; cursor: not-allowed; }
+.acc-seg button:disabled:hover { background: transparent; color: var(--muted); }
+.acc-reason { display: inline-flex; align-items: center; gap: .35rem; font-size: .73rem; color: var(--warning); }
+.acc-reason svg { width: 13px; height: 13px; flex: none; }
+.acc-check { display: flex; align-items: center; gap: .5rem; font-size: .8rem; color: var(--ink-2); cursor: pointer; }
+.acc-check input { flex: none; }
+.acc-cap { margin: 0; }
+.acc-cap textarea { min-height: 56px; }
+
 .seg {
   display: inline-flex;
   background: var(--surface-warm);

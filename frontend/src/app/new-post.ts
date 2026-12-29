@@ -11,6 +11,18 @@ const MB = 1024 * 1024;
 /** true while the composer holds something worth confirming before it closes */
 export const drawerDirty = signal(false);
 
+type AccType = 'feed' | 'story' | 'reel' | 'video' | 'short';
+interface AccOpts {
+  type?: AccType;
+  firstComment?: string;
+  differentCaption?: boolean;
+  caption?: string;
+  collaborators?: string;
+  aiLabel?: boolean;
+  title?: string;
+  privacy?: 'public' | 'unlisted' | 'private';
+}
+
 @Component({
   selector: 'app-new-post',
   imports: [DecimalPipe, RouterLink, Avatar, PlatformIcon],
@@ -97,6 +109,134 @@ export const drawerDirty = signal(false);
                 }
               }
             </section>
+
+            <!-- ----------------------------------------- per-account settings -->
+            @if (selectedAccounts().length) {
+              <section class="dsection">
+                <div class="dsection-head">
+                  <h3>Per-account settings</h3>
+                  <span class="faint">each account keeps its own post type</span>
+                </div>
+
+                @for (a of selectedAccounts(); track a.accountId) {
+                  <div class="acc-row" [class.open]="openRow() === a.accountId">
+                    <button class="acc-head" type="button" (click)="toggleRow(a.accountId)"
+                            [attr.aria-expanded]="openRow() === a.accountId">
+                      <sf-platform [platform]="a.platform" [label]="platformLabel(a.platform)"></sf-platform>
+                      <span class="acc-count" [class.bad]="overFor(a)">
+                        {{ effLen(a) | number }} / {{ charLimit(a.platform) | number }}
+                      </span>
+                      <span class="acc-handle">{{ a.username || a.displayName }}</span>
+                      <sf-avatar [src]="a.pictureUrl" [name]="a.displayName" [size]="26" [badge]="a.platform"></sf-avatar>
+                      <svg class="acc-chev" [class.up]="openRow() === a.accountId"
+                           viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M6 9l6 6 6-6"/>
+                      </svg>
+                    </button>
+
+                    @if (openRow() === a.accountId) {
+                      <div class="acc-body">
+                        <div class="acc-field">
+                          <span class="acc-label">Post type</span>
+                          <div class="seg acc-seg">
+                            @for (t of typeChoices(a); track t.value) {
+                              <button type="button" [class.on]="effectiveType(a) === t.value" [disabled]="t.disabled"
+                                      [title]="t.reason || t.label" (click)="setType(a.accountId, t.value)">{{ t.label }}</button>
+                            }
+                          </div>
+                          @if (firstReason(a); as r) {
+                            <span class="acc-reason">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/></svg>
+                              {{ r }}
+                            </span>
+                          }
+                        </div>
+
+                        @if (pkey(a.platform) === 'facebook' || pkey(a.platform) === 'instagram') {
+                          @if (effectiveType(a) !== 'story') {
+                            <div class="acc-field">
+                              <span class="acc-label">First comment</span>
+                              <input type="text" placeholder="Posted right after the post goes live"
+                                     [value]="opt(a.accountId).firstComment || ''"
+                                     (input)="updateOpt(a.accountId, { firstComment: $any($event.target).value })">
+                            </div>
+                          }
+
+                          <label class="acc-check">
+                            <input type="checkbox" [checked]="!!opt(a.accountId).differentCaption"
+                                   (change)="updateOpt(a.accountId, { differentCaption: $any($event.target).checked })">
+                            Write a different caption
+                          </label>
+                          @if (opt(a.accountId).differentCaption) {
+                            <div class="cap-box acc-cap" [class.over]="overFor(a)">
+                              <textarea rows="3" placeholder="Caption for this account…"
+                                        [value]="opt(a.accountId).caption || ''"
+                                        (input)="updateOpt(a.accountId, { caption: $any($event.target).value })"></textarea>
+                              <div class="cap-foot">
+                                <span class="faint">Shown only to {{ a.displayName }}.</span>
+                                <span class="cap-count" [class.bad]="overFor(a)">
+                                  {{ effLen(a) | number }} / {{ charLimit(a.platform) | number }}
+                                </span>
+                              </div>
+                            </div>
+                          }
+
+                          @if (pkey(a.platform) === 'instagram' && effectiveType(a) !== 'story') {
+                            <div class="acc-field">
+                              <span class="acc-label">Collaborators <span class="faint">— up to 3</span></span>
+                              <input type="text" placeholder="Instagram user IDs, separated by commas"
+                                     [value]="opt(a.accountId).collaborators || ''"
+                                     (input)="updateOpt(a.accountId, { collaborators: $any($event.target).value })">
+                            </div>
+                            <label class="acc-check">
+                              <input type="checkbox" [checked]="!!opt(a.accountId).aiLabel"
+                                     (change)="updateOpt(a.accountId, { aiLabel: $any($event.target).checked })">
+                              Label as AI-generated
+                            </label>
+                          }
+                        }
+
+                        @if (pkey(a.platform) === 'youtube') {
+                          <div class="acc-field">
+                            <span class="acc-label">Title</span>
+                            <input type="text" placeholder="Defaults to the first caption line"
+                                   [value]="opt(a.accountId).title || ''"
+                                   (input)="updateOpt(a.accountId, { title: $any($event.target).value })">
+                          </div>
+                          <div class="acc-field">
+                            <span class="acc-label">Visibility</span>
+                            <select class="tool-select" [value]="opt(a.accountId).privacy || 'public'"
+                                    (change)="updateOpt(a.accountId, { privacy: $any($event.target).value })">
+                              <option value="public">Public</option>
+                              <option value="unlisted">Unlisted</option>
+                              <option value="private">Private</option>
+                            </select>
+                          </div>
+                          <label class="acc-check">
+                            <input type="checkbox" [checked]="!!opt(a.accountId).differentCaption"
+                                   (change)="updateOpt(a.accountId, { differentCaption: $any($event.target).checked })">
+                            Write a different caption
+                          </label>
+                          @if (opt(a.accountId).differentCaption) {
+                            <div class="cap-box acc-cap" [class.over]="overFor(a)">
+                              <textarea rows="3" placeholder="Description for this video…"
+                                        [value]="opt(a.accountId).caption || ''"
+                                        (input)="updateOpt(a.accountId, { caption: $any($event.target).value })"></textarea>
+                              <div class="cap-foot">
+                                <span class="faint">Shown only to {{ a.displayName }}.</span>
+                                <span class="cap-count" [class.bad]="overFor(a)">
+                                  {{ effLen(a) | number }} / {{ charLimit(a.platform) | number }}
+                                </span>
+                              </div>
+                            </div>
+                          }
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+              </section>
+            }
 
             <!-- ----------------------------------------------------- content -->
             <section class="dsection">
@@ -377,6 +517,7 @@ export class NewPost implements OnDestroy {
   };
 
   platformLabel = platformLabel;
+  charLimit = charLimit;
 
   constructor() {
     this.loadAccounts();
@@ -426,6 +567,106 @@ export class NewPost implements OnDestroy {
     this.platformFilter.set('all');
   }
 
+  /* --------------------------------------------------- per-account settings */
+
+  opts = signal<Record<string, AccOpts>>({});
+  openRow = signal<string | null>(null);
+  mediaDuration = signal<number | null>(null); // seconds, known for picked videos
+
+  pkey = platformKey;
+
+  opt(id: string): AccOpts { return this.opts()[id] ?? {}; }
+
+  updateOpt(id: string, patch: Partial<AccOpts>) {
+    this.opts.update(all => ({ ...all, [id]: { ...(all[id] ?? {}), ...patch } }));
+    this.markDirty();
+  }
+
+  toggleRow(id: string) { this.openRow.set(this.openRow() === id ? null : id); }
+  setType(id: string, value: AccType) { this.updateOpt(id, { type: value }); }
+
+  /** every type this platform accepts with the picked media, with the reason it may be off */
+  typeChoices(a: Account) {
+    const key = platformKey(a.platform);
+    const hasMedia = !!this.file();
+    const video = this.isVideo();
+    const dur = this.mediaDuration();
+    const choices: { value: AccType; label: string; disabled: boolean; reason?: string }[] = [];
+    const add = (value: AccType, label: string, disabled = false, reason?: string) =>
+      choices.push({ value, label, disabled, reason: disabled ? reason : undefined });
+
+    if (key === 'instagram') {
+      add('feed', 'Feed', !hasMedia, 'Instagram needs an image or video.');
+      add('story', 'Story', !hasMedia || (video && dur !== null && dur > 60),
+        !hasMedia ? 'Instagram needs an image or video.' : 'Story videos must be 60 seconds or shorter.');
+      add('reel', 'Reel', !video, hasMedia ? 'Reels need a video.' : 'Instagram needs an image or video.');
+    } else if (key === 'facebook') {
+      add('feed', 'Feed'); // a text-only post is fine on Facebook
+      add('story', 'Story', !hasMedia || (video && dur !== null && dur > 60),
+        !hasMedia ? 'Stories need an image or video.' : 'Story videos must be 60 seconds or shorter.');
+      add('reel', 'Reel', !video, hasMedia ? 'Reels need a video.' : 'Reels need a video.');
+    } else if (key === 'youtube') {
+      const tooLong = dur !== null && dur > 180;
+      add('video', 'Video', !video, 'YouTube needs a video.');
+      add('short', 'Short', !video || tooLong,
+        !video ? 'YouTube needs a video.' : 'Shorts are up to 3 minutes.');
+    }
+    return choices;
+  }
+
+  effectiveType(a: Account): AccType | undefined {
+    const choices = this.typeChoices(a);
+    const current = this.opt(a.accountId).type;
+    if (current && choices.some(t => t.value === current && !t.disabled)) return current;
+    return choices.find(t => !t.disabled)?.value;
+  }
+
+  firstReason(a: Account) {
+    return this.typeChoices(a).find(t => t.disabled && t.reason)?.reason ?? '';
+  }
+
+  // a picked file can invalidate a stored type (image → Reel, long video → Short)
+  private sanitizeTypes() {
+    const all = this.opts();
+    let changed = false;
+    const next: Record<string, AccOpts> = { ...all };
+    for (const a of this.selectedAccounts()) {
+      const stored = next[a.accountId]?.type;
+      if (stored && !this.typeChoices(a).some(t => t.value === stored && !t.disabled)) {
+        next[a.accountId] = { ...(next[a.accountId] ?? {}), type: undefined };
+        changed = true;
+      }
+    }
+    if (changed) this.opts.set(next);
+  }
+
+  effCaption(a: Account) {
+    const o = this.opt(a.accountId);
+    return o.differentCaption ? (o.caption ?? '') : this.caption();
+  }
+
+  effLen(a: Account) { return this.effCaption(a).length; }
+  overFor(a: Account) { return this.effLen(a) > charLimit(a.platform); }
+
+  private collaboratorsOf(id: string): string[] {
+    return (this.opt(id).collaborators ?? '')
+      .split(/[,\n;]/).map(s => s.trim()).filter(Boolean).slice(0, 3);
+  }
+
+  private buildOptions(a: Account) {
+    const o = this.opt(a.accountId);
+    const key = platformKey(a.platform);
+    const collabs = this.collaboratorsOf(a.accountId);
+    return {
+      type: this.effectiveType(a) ?? null,
+      firstComment: (o.firstComment ?? '').trim() || null,
+      collaborators: collabs.length ? collabs : null,
+      aiLabel: key === 'instagram' && o.aiLabel === true ? true : null,
+      title: key === 'youtube' ? (o.title ?? '').trim() || null : null,
+      privacy: key === 'youtube' ? (o.privacy ?? null) : null
+    };
+  }
+
   /* ------------------------------------------------------------------ media */
 
   fmtMb(mb: number) { return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`; }
@@ -436,7 +677,17 @@ export class NewPost implements OnDestroy {
     this.preview.set(f ? URL.createObjectURL(f) : '');
     this.isVideo.set(f?.type === 'video/mp4');
     this.file.set(f);
+    this.mediaDuration.set(null);
+    if (f?.type === 'video/mp4') {
+      // read the length so Story (60 s) and Short (3 min) limits can be enforced here
+      const probe = document.createElement('video');
+      probe.preload = 'metadata';
+      probe.onloadedmetadata = () => this.mediaDuration.set(probe.duration);
+      probe.onerror = () => this.mediaDuration.set(null);
+      probe.src = this.preview();
+    }
     this.checkFile();
+    this.sanitizeTypes();
     this.markDirty();
   }
 
@@ -445,7 +696,9 @@ export class NewPost implements OnDestroy {
     this.preview.set('');
     this.isVideo.set(false);
     this.file.set(undefined);
+    this.mediaDuration.set(null);
     this.problem.set('');
+    this.sanitizeTypes();
     this.markDirty();
   }
 
@@ -532,15 +785,26 @@ export class NewPost implements OnDestroy {
       }
       this.step.set(this.when() === 'draft' ? 'Saving your draft…' : 'Sending your post…');
 
+      // per-account caption overrides ride on the account id; everyone else gets Content
+      const captions: Record<string, string> = {};
+      for (const a of this.selectedAccounts()) {
+        const o = this.opt(a.accountId);
+        if (o.differentCaption && (o.caption ?? '').trim()) captions[a.accountId] = o.caption!.trim();
+      }
+
       const { jobId, status } = await firstValueFrom(
         this.http.post<{ jobId: string; status: string }>('/api/posts', {
           content: this.caption().trim() || null,
+          captions,
           story: false,
           mediaIds,
           mediaUrls: [],
           publishAt: this.when() === 'schedule' ? new Date(this.time()).toISOString() : null,
           draft: this.when() === 'draft',
-          platforms: this.selected().map(accountId => ({ accountId }))
+          platforms: this.selectedAccounts().map(a => ({
+            accountId: a.accountId,
+            options: this.buildOptions(a)
+          }))
         }).pipe(timeout(30_000)));
 
       if (status === 'Draft') {

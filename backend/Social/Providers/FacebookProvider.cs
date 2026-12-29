@@ -4,8 +4,8 @@ using Microsoft.AspNetCore.WebUtilities;
 public class FacebookProvider(MetaGraph graph, IConfiguration cfg) : ISocialProvider, IConnectProvider
 {
     private const string DefaultScopes =
-        "pages_show_list,pages_manage_posts,pages_read_engagement,read_insights," +
-        "instagram_basic,instagram_content_publish,instagram_manage_insights";
+        "pages_show_list,pages_manage_posts,pages_read_engagement,pages_manage_engagement,read_insights," +
+        "instagram_basic,instagram_content_publish,instagram_manage_insights,instagram_manage_comments";
     private const string PageFields =
         "id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}";
 
@@ -21,19 +21,53 @@ public class FacebookProvider(MetaGraph graph, IConfiguration cfg) : ISocialProv
                 ? await VideoStoryAsync(externalId, token, post)
                 : await PhotoStoryAsync(externalId, token, post.MediaUrls[0]);
         }
+        if (post.Type == "reel") return await ReelAsync(externalId, token, post);
 
+        PublishResult result;
         if (post.VideoPath is not null)
         {
             var (videoId, error) = await graph.UploadPageVideoAsync(externalId, token, post.VideoPath, post.Text);
-            return error is null ? PublishResult.Ok(videoId ?? "") : PublishResult.Fail(error);
+            result = error is null ? PublishResult.Ok(videoId ?? "") : PublishResult.Fail(error);
         }
-        if (post.IsVideo)
-            return await PostAsync($"{externalId}/videos", token,
+        else if (post.IsVideo)
+            result = await PostAsync($"{externalId}/videos", token,
                 new() { ["file_url"] = post.MediaUrls[0], ["description"] = post.Text });
-        if (post.MediaUrls.Count == 1)
-            return await PostAsync($"{externalId}/photos", token,
+        else if (post.MediaUrls.Count == 1)
+            result = await PostAsync($"{externalId}/photos", token,
                 new() { ["url"] = post.MediaUrls[0], ["caption"] = post.Text });
-        return await PostAsync($"{externalId}/feed", token, new() { ["message"] = post.Text });
+        else
+            result = await PostAsync($"{externalId}/feed", token, new() { ["message"] = post.Text });
+
+        // the first comment is best effort: the post itself already went out
+        if (result.Success && result.PostId is { Length: > 0 } && !string.IsNullOrWhiteSpace(post.FirstComment))
+        {
+            var comment = await graph.SendAsync(HttpMethod.Post, $"{result.PostId}/comments", token,
+                new() { ["message"] = post.FirstComment });
+            if (!comment.Ok) Console.WriteLine($"Facebook first comment failed: {comment.Error}");
+        }
+        return result;
+    }
+
+    // Page Reels use the same three-phase upload as video stories
+    private async Task<PublishResult> ReelAsync(string pageId, string token, PostContent post)
+    {
+        if (!post.IsVideo) return PublishResult.Fail("Facebook Reels need a video.");
+        var start = await graph.SendAsync(HttpMethod.Post, $"{pageId}/video_reels", token,
+            new() { ["upload_phase"] = "start", ["video_format"] = "mp4" });
+        if (!start.Ok) return PublishResult.Fail(start.Error!);
+
+        var uploadUrl = MetaGraph.Text(start.Body, "upload_url")!;
+        var upload = post.VideoPath is not null
+            ? await graph.UploadFileAsync(uploadUrl, token, post.VideoPath)
+            : await graph.UploadFromUrlAsync(uploadUrl, token, post.MediaUrls[0]);
+        if (!upload.Ok) return PublishResult.Fail(upload.Error!);
+
+        return await PostAsync($"{pageId}/video_reels", token, new()
+        {
+            ["upload_phase"] = "finish",
+            ["video_id"] = MetaGraph.Text(start.Body, "video_id")!,
+            ["video_state"] = "PUBLISHED"
+        });
     }
 
     private async Task<PublishResult> PostAsync(string path, string token, Dictionary<string, string> form)

@@ -306,7 +306,17 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
         var prot = services.GetRequiredService<TokenProtector>();
         var providers = services.GetServices<ISocialProvider>().ToList();
         var urls = new List<string>(body.MediaUrls ?? []);
-        string? videoPath = null, problem = null, preparedPath = null, prepProblem = null;
+        string? videoPath = null, problem = null;
+        // one prepared photo link and one prepared video per shape: a single job can go
+        // out as a Story on one account and a Feed post on another
+        string? feedLink = null, storyLink = null;
+        string? feedPrep = null, storyPrep = null, feedPrepProblem = null, storyPrepProblem = null;
+
+        var targets = body.Platforms!.DistinctBy(t => t.AccountId).ToList();
+        bool IsStory(PostTarget t) => t.Options?.Type == "story"
+            || (t.Options?.Type is null && body.Story);
+        var anyStory = targets.Any(IsStory);
+        var anyFeed = targets.Any(t => !IsStory(t));
 
         stage("Preparing your media");
         var mediaIds = new List<string>(body.MediaIds ?? []);
@@ -332,31 +342,51 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
             }
             else
             {
-                // photos still use a public link
+                // photos still use a public link; prepare the shape each target needs
                 var links = services.GetRequiredService<MediaLinks>();
                 var original = await MediaEndpoints.LocalPathAsync(store, media);
                 if (original is null) { problem = "Uploaded file not found."; break; }
-                (var ready, problem) = await VideoPrep.ImageAsync(original, body.Story);
-                if (problem is not null) break;
-                try
+
+                if (anyFeed)
                 {
-                    var link = ready == original ? links.Create(media) : links.CreateFor(Path.GetFileName(ready));
-                    (problem, _) = await MediaEndpoints.CheckLinkAsync(
-                        services.GetRequiredService<IHttpClientFactory>(), link);
-                    if (problem is not null) break;
-                    urls.Add(link);
+                    (var ready, var imgProblem) = await VideoPrep.ImageAsync(original, false);
+                    if (imgProblem is not null) { problem = imgProblem; break; }
+                    try
+                    {
+                        var link = ready == original ? links.Create(media) : links.CreateFor(Path.GetFileName(ready));
+                        (problem, _) = await MediaEndpoints.CheckLinkAsync(
+                            services.GetRequiredService<IHttpClientFactory>(), link);
+                        if (problem is not null) break;
+                        feedLink = link;
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+                    {
+                        problem = "Media link tunnel is not ready (" + ex.Message + "). Set Media:PublicBaseUrl or wait for TUNNEL READY, then retry.";
+                        break;
+                    }
                 }
-                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+                if (anyStory)
                 {
-                    problem = "Media link tunnel is not ready (" + ex.Message + "). Set Media:PublicBaseUrl or wait for TUNNEL READY, then retry.";
-                    break;
+                    (var readyS, var storyProblem) = await VideoPrep.ImageAsync(original, true);
+                    if (storyProblem is not null) { problem = storyProblem; break; }
+                    try
+                    {
+                        var link = readyS == original ? links.Create(media) : links.CreateFor(Path.GetFileName(readyS));
+                        (problem, _) = await MediaEndpoints.CheckLinkAsync(
+                            services.GetRequiredService<IHttpClientFactory>(), link);
+                        if (problem is not null) break;
+                        storyLink = link;
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+                    {
+                        problem = "Media link tunnel is not ready (" + ex.Message + "). Set Media:PublicBaseUrl or wait for TUNNEL READY, then retry.";
+                        break;
+                    }
                 }
             }
         }
-        var content = new PostContent(body.Content?.Trim() ?? "", urls, body.Story, videoPath)
-            { Title = body.Title, Privacy = body.Privacy, MadeForKids = body.MadeForKids };
 
-        foreach (var target in body.Platforms!.DistinctBy(t => t.AccountId))
+        foreach (var target in targets)
         {
             var row = target.AccountId is null ? null
                 : await SocialEndpoints.FindAccount(db, job.TenantId, target.AccountId);
@@ -371,23 +401,60 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
                 stage($"Publishing to {row.Platform}. Videos can take several minutes.");
                 try
                 {
-                    // YouTube takes the original; Facebook and Instagram may need a converted copy
-                    var send = content;
+                    var opts = target.Options;
+                    var isStory = IsStory(target);
+                    var type = opts?.Type is "feed" or "story" or "reel" or "video" or "short"
+                        ? opts!.Type : null;
+
+                    // per-account caption: the account id wins over the platform-wide one
+                    var text = body.Content?.Trim() ?? "";
+                    if (body.Captions is not null)
+                    {
+                        if (target.AccountId is not null
+                            && body.Captions.TryGetValue(target.AccountId, out var own)
+                            && !string.IsNullOrWhiteSpace(own)) text = own.Trim();
+                        else if (body.Captions.TryGetValue(PostEndpoints.CaptionKey(row.Platform), out var shared)
+                            && !string.IsNullOrWhiteSpace(shared)) text = shared.Trim();
+                    }
+
+                    // YouTube takes the original; Facebook and Instagram need the shape that fits
+                    var send = new PostContent(text,
+                        (isStory ? storyLink : feedLink) is string prepared
+                            ? [prepared] : urls,
+                        isStory, videoPath)
+                    {
+                        Title = string.IsNullOrWhiteSpace(opts?.Title) ? body.Title : opts!.Title,
+                        Privacy = string.IsNullOrWhiteSpace(opts?.Privacy) ? body.Privacy : opts!.Privacy,
+                        MadeForKids = body.MadeForKids,
+                        Type = type,
+                        FirstComment = string.IsNullOrWhiteSpace(opts?.FirstComment) ? null : opts!.FirstComment.Trim(),
+                        Collaborators = opts?.Collaborators?
+                            .Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim())
+                            .Take(3).ToList(),
+                        AiLabel = opts?.AiLabel == true
+                    };
+
+                    string? prepError = null;
                     if (row.Platform != "YouTube" && videoPath is not null)
                     {
-                        if (preparedPath is null)
-                            (preparedPath, prepProblem) = await VideoPrep.RunAsync(videoPath, body.Story);
-                        send = content with { VideoPath = preparedPath };
+                        if (isStory)
+                        {
+                            if (storyPrep is null && storyPrepProblem is null)
+                                (storyPrep, storyPrepProblem) = await VideoPrep.RunAsync(videoPath, true);
+                            send = send with { VideoPath = storyPrep };
+                            prepError = storyPrepProblem;
+                        }
+                        else
+                        {
+                            if (feedPrep is null && feedPrepProblem is null)
+                                (feedPrep, feedPrepProblem) = await VideoPrep.RunAsync(videoPath, false);
+                            send = send with { VideoPath = feedPrep };
+                            prepError = feedPrepProblem;
+                        }
                     }
-                    // a per-platform caption replaces the shared one when the author wrote one
-                    if (body.Captions is not null
-                        && body.Captions.TryGetValue(PostEndpoints.CaptionKey(row.Platform), out var platformCaption)
-                        && !string.IsNullOrWhiteSpace(platformCaption))
-                    {
-                        send = send with { Text = platformCaption.Trim() };
-                    }
-                    result = row.Platform != "YouTube" && prepProblem is not null
-                        ? PublishResult.Fail(prepProblem)
+
+                    result = prepError is not null
+                        ? PublishResult.Fail(prepError)
                         : await provider.PublishAsync(row.ExternalId,
                             SocialEndpoints.Open(prot, job.TenantId, row), send);
                 }

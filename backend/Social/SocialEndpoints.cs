@@ -30,11 +30,20 @@ public class AccountTokenRow
     public byte[] EncryptedToken { get; set; } = [];
 }
 
-public record PostTarget(string? AccountId, string? Platform);
+// per-account options ride along with each target; scheduled posts, drafts and
+// retry replay them from request_json, so the worker applies them every time
+public record PostTarget(string? AccountId, string? Platform, TargetOptions? Options = null);
+public record TargetOptions(
+    string? Type = null,                // feed | story | reel | video | short
+    string? FirstComment = null,        // Instagram / Facebook
+    List<string>? Collaborators = null, // Instagram, max 3
+    bool? AiLabel = null,               // Instagram
+    string? Title = null,               // YouTube
+    string? Privacy = null);            // youtube: public | unlisted | private
 public record CreatePostRequest(string? Content, List<string>? MediaUrls, List<PostTarget>? Platforms,
     List<string>? MediaIds = null, bool Story = false,
     DateTime? PublishAt = null, string? Title = null, string? Privacy = null, bool MadeForKids = false,
-    // per-platform overrides keyed by platform ("instagram", "facebook", …); Content stays the fallback
+    // per-platform overrides keyed by platform ("instagram", "facebook", …) or account id; Content stays the fallback
     Dictionary<string, string>? Captions = null, bool Draft = false);
 public record TargetResult(string? AccountId, string? Platform, bool Success, string? PostId, string? Error);
 
