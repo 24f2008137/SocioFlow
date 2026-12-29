@@ -104,7 +104,6 @@ public static class SocialEndpoints
 
         var tenantId = TenantId(user)!;
         var saved = new Dictionary<string, string>(); // externalId -> accountId
-        var limitHit = false;
 
         // parents first, so children can point at them
         foreach (var a in found.OrderBy(a => a.ParentExternalId is null ? 0 : 1))
@@ -133,8 +132,7 @@ public static class SocialEndpoints
             }
             catch (MySqlException ex) when (ex.Message.Contains("ACCOUNT_LIMIT_REACHED"))
             {
-                limitHit = true;
-                break;
+                break; // out of room — save what connected so far and say so
             }
         }
         // popup=1 lets the window that opened this one close itself when it is done

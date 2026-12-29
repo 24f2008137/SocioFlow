@@ -1687,10 +1687,11 @@ sf-platform svg { width: 16px; height: 16px; }
 .drawer-form { display: flex; flex-direction: column; gap: 1.05rem; min-width: 0; }
 
 .dsection {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: .9rem 1.05rem;
+  /* compact: sections are separated by space, not by cards */
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
 }
 .dsection-head { display: flex; align-items: center; justify-content: space-between; gap: .7rem; margin-bottom: .6rem; flex-wrap: wrap; }
 .dsection-head h3 { font-size: .9rem; }
@@ -1711,14 +1712,18 @@ sf-platform svg { width: 16px; height: 16px; }
 }
 .inline-state a, .inline-state button { font-weight: 700; font-size: .82rem; }
 
-.avatar-row { display: flex; flex-wrap: wrap; gap: .8rem .55rem; }
+.avatar-row { display: flex; flex-wrap: nowrap; gap: .55rem; overflow-x: auto; padding-bottom: .25rem; }
+.composer-toolbar { display: flex; align-items: center; gap: .5rem; margin-bottom: .7rem; flex-wrap: wrap; }
+.composer-toolbar .search-wrap { flex: 1 1 130px; max-width: none; min-width: 120px; }
+.composer-toolbar .tool-select { flex: none; }
+.avatar-clear { display: flex; align-items: center; gap: .5rem; margin-top: .45rem; font-size: .76rem; }
 .avatar-pick {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: .3rem;
-  width: 78px;
-  padding: .45rem .2rem;
+  flex: none;
+  padding: .35rem;
   background: transparent;
   color: inherit;
   border: 1px solid transparent;
@@ -1812,6 +1817,57 @@ sf-platform svg { width: 16px; height: 16px; }
 .cap-count { margin-left: auto; font-size: .72rem; font-weight: 700; color: var(--faint); }
 .cap-count.bad { color: var(--danger); }
 .cap-row textarea { min-height: 62px; background: var(--surface); font-size: .83rem; }
+
+/* compact content box: small image/video buttons + drag and drop */
+.media-box {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  padding: .6rem;
+  margin-bottom: .6rem;
+  transition: border-color .16s var(--ease), background .16s var(--ease);
+}
+.media-box.over { border-color: var(--accent); background: var(--accent-soft); }
+.media-box-actions { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.media-box-actions .faint { font-size: .74rem; }
+.media-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  border: 1px solid var(--border) !important;
+  background: var(--surface) !important;
+  border-radius: 99px;
+  padding: .3rem .7rem;
+  font-size: .76rem;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.media-kind:hover { border-color: var(--border-strong) !important; color: var(--ink); }
+.media-kind svg { width: 14px; height: 14px; }
+
+/* the one caption box */
+.cap-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: .55rem .65rem .45rem;
+}
+.cap-box:focus-within { border-color: var(--accent); box-shadow: var(--shadow-focus); }
+.cap-box.over { border-color: var(--danger); }
+.cap-box textarea {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  resize: vertical;
+  min-height: 74px;
+  font-size: .85rem;
+  padding: 0;
+}
+.cap-box textarea:focus { box-shadow: none; }
+.cap-foot { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-top: .3rem; }
+.cap-foot .faint { font-size: .71rem; }
+.cap-foot .cap-count { margin-left: 0; }
 
 .seg {
   display: inline-flex;
@@ -1936,6 +1992,9 @@ sf-platform svg { width: 16px; height: 16px; }
 }
 .foot-note { margin-right: auto; min-width: 0; }
 .foot-error { color: var(--danger); font-size: .78rem; font-weight: 600; }
+.drawer-foot.stack { flex-direction: column; align-items: stretch; gap: .5rem; }
+.drawer-foot.stack .foot-note { margin-right: 0; text-align: center; font-size: .76rem; }
+.drawer-foot .accent.full { width: 100%; padding: .78rem 1rem; font-size: .92rem; }
 
 /* ----------------------------------------------------------- responsive */
 @media (max-width: 1100px) {

@@ -38,14 +38,20 @@ export const drawerDirty = signal(false);
 
             <!-- ---------------------------------------------------- accounts -->
             <section class="dsection">
-              <div class="dsection-head">
-                <h3>Accounts</h3>
-                @if (selected().length) {
-                  <span class="dsection-tools">
-                    <span class="faint">{{ selected().length }} selected</span>
-                    <button class="plain xs" type="button" (click)="resetAccounts()">Reset</button>
-                  </span>
-                }
+              <!-- toolbar: search, platform filter, reset -->
+              <div class="composer-toolbar">
+                <div class="search-wrap small grow">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+                  <input #aq type="search" placeholder="Search accounts…" [value]="accountSearch()" (input)="accountSearch.set(aq.value)">
+                </div>
+                <select class="tool-select" [value]="platformFilter()" (change)="platformFilter.set($any($event.target).value)"
+                        aria-label="Filter by platform">
+                  <option value="all">All platforms</option>
+                  <option value="instagram">Instagram</option>
+                  <option value="facebook">Facebook</option>
+                  <option value="youtube">YouTube</option>
+                </select>
+                <button class="plain xs" type="button" (click)="clearFilters()">Reset</button>
               </div>
 
               @if (accountsError()) {
@@ -56,7 +62,7 @@ export const drawerDirty = signal(false);
               } @else if (accountsLoading()) {
                 <div class="avatar-row">
                   @for (i of [1, 2, 3, 4, 5]; track i) {
-                    <span class="skeleton skeleton-circle" style="width:52px;height:52px"></span>
+                    <span class="skeleton skeleton-circle" style="width:48px;height:48px"></span>
                   }
                 </div>
               } @else if (!accounts().length) {
@@ -65,68 +71,81 @@ export const drawerDirty = signal(false);
                   <a routerLink="/accounts">Connect one →</a>
                 </div>
               } @else {
-                <div class="search-wrap small">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-                  <input #aq type="search" placeholder="Search accounts…" [value]="accountSearch()" (input)="accountSearch.set(aq.value)">
-                </div>
                 <div class="avatar-row">
                   @for (a of visibleAccounts(); track a.accountId) {
                     <button type="button" class="avatar-pick" [class.on]="selected().includes(a.accountId)"
-                            (click)="toggle(a.accountId)" [title]="a.displayName">
+                            (click)="toggle(a.accountId)"
+                            [title]="a.displayName + ' · ' + platformLabel(a.platform)">
                       <span class="avatar-pick-face">
-                        <sf-avatar [src]="a.pictureUrl" [name]="a.displayName" [size]="52" [badge]="a.platform"></sf-avatar>
+                        <sf-avatar [src]="a.pictureUrl" [name]="a.displayName" [size]="48" [badge]="a.platform"></sf-avatar>
                         @if (selected().includes(a.accountId)) {
                           <span class="avatar-check">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
                           </span>
                         }
                       </span>
-                      <span class="avatar-pick-name">{{ a.displayName }}</span>
-                      <span class="avatar-pick-sub">{{ platformLabel(a.platform) }}</span>
                     </button>
                   } @empty {
                     <div class="inline-state">No accounts match “{{ accountSearch() }}”.</div>
                   }
                 </div>
+                @if (selected().length) {
+                  <div class="avatar-clear">
+                    <span class="faint">{{ selected().length }} selected</span>
+                    <button class="plain xs" type="button" (click)="resetAccounts()">Clear</button>
+                  </div>
+                }
               }
             </section>
 
-            <!-- ------------------------------------------------------- media -->
+            <!-- ----------------------------------------------------- content -->
             <section class="dsection">
-              <div class="dsection-head"><h3>Media</h3></div>
+              <div class="dsection-head"><h3>Content</h3></div>
 
-              @if (file(); as f) {
-                <div class="media-picked">
-                  <div class="media-picked-thumb">
-                    @if (isVideo()) { <video [src]="preview()" muted></video> }
-                    @else { <img [src]="preview()" [alt]="f.name"> }
+              <div class="media-box" [class.over]="dragOver()"
+                   (dragover)="onDragOver($event)" (dragleave)="dragOver.set(false)" (drop)="onDrop($event)">
+                @if (file(); as f) {
+                  <div class="media-picked">
+                    <div class="media-picked-thumb">
+                      @if (isVideo()) { <video [src]="preview()" muted></video> }
+                      @else { <img [src]="preview()" [alt]="f.name"> }
+                    </div>
+                    <div class="media-picked-meta">
+                      <strong>{{ f.name }}</strong>
+                      <span class="muted">{{ size(f) }}</span>
+                    </div>
+                    <button class="icon-btn sm" type="button" (click)="removeFile()" title="Remove" aria-label="Remove file">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                    </button>
                   </div>
-                  <div class="media-picked-meta">
-                    <strong>{{ f.name }}</strong>
-                    <span class="muted">{{ size(f) }}</span>
+                } @else {
+                  <div class="media-box-actions">
+                    <button class="plain xs media-kind" type="button" (click)="imgInput.click()">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M4 18l5-4.5 4 3.5 3-2.5 4 3.5"/></svg>
+                      Image
+                    </button>
+                    <button class="plain xs media-kind" type="button" (click)="vidInput.click()">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg>
+                      Video
+                    </button>
+                    <span class="faint">or drop a JPEG / MP4 here</span>
                   </div>
-                  <button class="icon-btn sm" type="button" (click)="removeFile()" title="Remove" aria-label="Remove file">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-                  </button>
-                </div>
-              } @else {
-                <div class="dropzone" [class.over]="dragOver()"
-                     (dragover)="onDragOver($event)" (dragleave)="dragOver.set(false)" (drop)="onDrop($event)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>
-                  <strong>Drop a JPEG or MP4 here</strong>
-                  <span class="muted">
-                    or
-                    <button class="linklike" type="button" (click)="fileInput.click()">browse your files</button>
+                  <input #imgInput type="file" accept="image/jpeg" hidden
+                         (change)="pick($any($event.target).files[0]); imgInput.value = ''">
+                  <input #vidInput type="file" accept="video/mp4" hidden
+                         (change)="pick($any($event.target).files[0]); vidInput.value = ''">
+                }
+              </div>
+
+              <div class="cap-box" [class.over]="overCaption()">
+                <textarea rows="4" placeholder="Write your caption…"
+                          [value]="caption()" (input)="setCaption($any($event.target).value)"></textarea>
+                <div class="cap-foot">
+                  <span class="faint">The first line becomes the YouTube title.</span>
+                  <span class="cap-count" [class.bad]="overCaption()">
+                    {{ caption().length | number }} / {{ captionLimit() | number }}
                   </span>
-                  <input #fileInput type="file" accept="image/jpeg,video/mp4" hidden
-                         (change)="pick($any($event.target).files[0]); fileInput.value = ''">
                 </div>
-              }
-
-              <div class="field">
-                <label for="np-url">Or paste a public link</label>
-                <input id="np-url" #url type="url" placeholder="A .jpg or .mp4 link" [value]="linkUrl()"
-                       (input)="linkUrl.set(url.value); markDirty()">
               </div>
 
               @if (problem()) {
@@ -137,40 +156,12 @@ export const drawerDirty = signal(false);
               }
             </section>
 
-            <!-- ---------------------------------------------------- captions -->
-            <section class="dsection">
-              <div class="dsection-head">
-                <h3>Captions</h3>
-                @if (selectedPlatforms().length > 1) {
-                  <span class="faint">editing one updates the others until you change them</span>
-                }
-              </div>
-
-              @if (!selectedPlatforms().length) {
-                <div class="inline-state muted">Select accounts above and a caption row appears for each platform.</div>
-              }
-
-              @for (p of selectedPlatforms(); track p) {
-                <div class="cap-row" [class.over]="over(p)">
-                  <div class="cap-head">
-                    <sf-platform [platform]="p" [label]="platformLabel(p)"></sf-platform>
-                    <span class="cap-name">{{ platformLabel(p) }}</span>
-                    <span class="cap-count" [class.bad]="over(p)">
-                      {{ captionFor(p).length | number }} / {{ limitFor(p) | number }}
-                    </span>
-                  </div>
-                  <textarea rows="3" [value]="captionFor(p)" (input)="setCaption(p, $any($event.target).value)"
-                            [placeholder]="placeholderFor(p)"></textarea>
-                </div>
-              }
-            </section>
-
             <!-- ------------------------------------------------------- when -->
             <section class="dsection">
               <div class="dsection-head"><h3>When to post</h3></div>
               <div class="seg">
-                <button type="button" [class.on]="when() === 'now'" (click)="setWhen('now')">Now</button>
                 <button type="button" [class.on]="when() === 'schedule'" (click)="setWhen('schedule')">Schedule</button>
+                <button type="button" [class.on]="when() === 'now'" (click)="setWhen('now')">Now</button>
                 <button type="button" [class.on]="when() === 'draft'" (click)="setWhen('draft')">Draft</button>
               </div>
 
@@ -256,7 +247,7 @@ export const drawerDirty = signal(false);
                             <span class="muted">Now · 🌐</span>
                           </div>
                         </div>
-                        <div class="pv-text">{{ captionFor(p) || 'Your caption appears here' }}</div>
+                        <div class="pv-text">{{ caption() || 'Your caption appears here' }}</div>
                         <div class="pv-media">
                           @if (preview(); as src) {
                             @if (isVideo()) { <video [src]="src" muted controls></video> }
@@ -285,7 +276,7 @@ export const drawerDirty = signal(false);
                             <span class="pv-noop">Your photo appears here</span>
                           }
                         </div>
-                        <div class="pv-text"><strong>{{ previewAccount(p)?.username || previewAccount(p)?.displayName }}</strong> {{ captionFor(p) || 'Your caption appears here' }}</div>
+                        <div class="pv-text"><strong>{{ previewAccount(p)?.username || previewAccount(p)?.displayName }}</strong> {{ caption() || 'Your caption appears here' }}</div>
                         <div class="pv-meta">Now</div>
                       </div>
                     }
@@ -297,13 +288,12 @@ export const drawerDirty = signal(false);
         </div>
       </div>
 
-      <footer class="drawer-foot">
+      <footer class="drawer-foot stack">
         <span class="foot-note">
           @if (formError()) { <span class="foot-error">{{ formError() }}</span> }
           @else { <span class="faint">{{ selected().length ? selected().length + ' account(s) selected' : 'Pick at least one account' }}</span> }
         </span>
-        <button class="plain" type="button" (click)="requestClose()">Cancel</button>
-        <button class="accent" type="button" [disabled]="!canPublish()" (click)="submit()">
+        <button class="accent full" type="button" [disabled]="!canPublish()" (click)="submit()">
           @if (busy()) { <span class="spinner"></span> }
           {{ busy() ? 'Working…' : actionLabel() }}
         </button>
@@ -325,11 +315,10 @@ export class NewPost implements OnDestroy {
   preview = signal('');
   isVideo = signal(false);
   problem = signal('');
-  linkUrl = signal('');
   dragOver = signal(false);
+  platformFilter = signal('all');
 
-  captions = signal<Record<string, string>>({});
-  private touched = new Set<string>();
+  caption = signal('');
 
   when = signal<'now' | 'schedule' | 'draft'>('now');
   time = signal('');
@@ -349,9 +338,12 @@ export class NewPost implements OnDestroy {
 
   visibleAccounts = computed(() => {
     const q = this.accountSearch().trim().toLowerCase();
-    if (!q) return this.accounts();
-    return this.accounts().filter(a =>
-      `${a.displayName} ${a.username ?? ''} ${a.platform}`.toLowerCase().includes(q));
+    const pf = this.platformFilter();
+    return this.accounts().filter(a => {
+      if (pf !== 'all' && platformKey(a.platform) !== pf) return false;
+      if (!q) return true;
+      return `${a.displayName} ${a.username ?? ''} ${a.platform}`.toLowerCase().includes(q);
+    });
   });
 
   minTime = () => toLocalInput(new Date(Date.now() + 60_000));
@@ -416,28 +408,22 @@ export class NewPost implements OnDestroy {
 
   /* --------------------------------------------------------------- captions */
 
-  captionFor(platform: string) { return this.captions()[platform] ?? ''; }
-  limitFor(platform: string) { return charLimit(platform); }
-  over(platform: string) { return this.captionFor(platform).length > this.limitFor(platform); }
-
-  placeholderFor(platform: string) {
-    const name = platformLabel(platform);
-    return name === 'YouTube'
-      ? 'Description — the first line becomes the title…'
-      : `Write your ${name} caption…`;
+  // the single caption must fit every selected platform, so the tightest limit wins
+  captionLimit() {
+    const limits = this.selectedPlatforms().map(p => charLimit(p));
+    return limits.length ? Math.min(...limits) : 3000;
   }
 
-  setCaption(platform: string, value: string) {
-    this.captions.update(all => {
-      const next: Record<string, string> = { ...all, [platform]: value };
-      // one caption until you customize: untouched rows follow the row being typed in
-      for (const p of this.selectedPlatforms()) {
-        if (p !== platform && !this.touched.has(p) && (next[p] ?? '') === '') next[p] = value;
-      }
-      return next;
-    });
-    this.touched.add(platform);
+  overCaption() { return this.caption().length > this.captionLimit(); }
+
+  setCaption(value: string) {
+    this.caption.set(value);
     this.markDirty();
+  }
+
+  clearFilters() {
+    this.accountSearch.set('');
+    this.platformFilter.set('all');
   }
 
   /* ------------------------------------------------------------------ media */
@@ -523,7 +509,7 @@ export class NewPost implements OnDestroy {
   /* -------------------------------------------------------------- publishing */
 
   ytTitle() {
-    const line = this.captionFor('youtube').split('\n').find(l => l.trim()) ?? '';
+    const line = this.caption().split('\n').find(l => l.trim()) ?? '';
     return line.trim().slice(0, 100) || 'Your video title';
   }
 
@@ -532,7 +518,6 @@ export class NewPost implements OnDestroy {
   }
 
   async submit() {
-    const url = this.linkUrl().trim();
     this.busy.set(true);
     this.lines.set([]);
     this.elapsed.set(0);
@@ -547,16 +532,12 @@ export class NewPost implements OnDestroy {
       }
       this.step.set(this.when() === 'draft' ? 'Saving your draft…' : 'Sending your post…');
 
-      const captions: Record<string, string> = {};
-      for (const p of this.selectedPlatforms()) captions[p] = this.captionFor(p);
-
       const { jobId, status } = await firstValueFrom(
         this.http.post<{ jobId: string; status: string }>('/api/posts', {
-          content: null,
-          captions,
+          content: this.caption().trim() || null,
           story: false,
           mediaIds,
-          mediaUrls: url && !file ? [url] : [],
+          mediaUrls: [],
           publishAt: this.when() === 'schedule' ? new Date(this.time()).toISOString() : null,
           draft: this.when() === 'draft',
           platforms: this.selected().map(accountId => ({ accountId }))
