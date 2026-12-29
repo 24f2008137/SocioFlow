@@ -44,6 +44,12 @@ const PIN_KEY = 'socioflow:pinned-posts';
 @Component({
   selector: 'app-history',
   imports: [DatePipe, NgTemplateOutlet, Avatar],
+  styles: `
+    .post-thumb { position: relative; min-width: 72px; min-height: 72px; }
+    .play-open { position: absolute; inset: 0; display: grid; place-items: center; padding: 0;
+                 background: transparent; border: 0; cursor: pointer; }
+    .play-open:hover { background: rgb(0 0 0 / .12); transform: none; box-shadow: none; }
+  `,
   template: `
     <div class="page-head">
       <div>
@@ -179,15 +185,17 @@ const PIN_KEY = 'socioflow:pinned-posts';
         </div>
 
         <div class="post-card-body">
-          @if (job.thumbnailUrl || job.mediaUrl) {
+          @if (job.thumbnailUrl || job.mediaUrl || job.mediaType) {
             <div class="post-thumb" [class.video]="isVideo(job)">
-              @if (isVideo(job)) {
-                <span class="play-badge">
-                  <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M9 6.5l9 5.5-9 5.5z"/></svg>
-                </span>
-                @if (job.thumbnailUrl) { <img [src]="job.thumbnailUrl" alt="" loading="lazy"> }
-              } @else {
-                <img [src]="job.thumbnailUrl || job.mediaUrl" [alt]="job.caption ?? 'Post media'" loading="lazy">
+              @if (job.thumbnailUrl) { <img [src]="job.thumbnailUrl" alt="" loading="lazy"> }
+              @else if (job.mediaUrl && !isVideo(job)) { <img [src]="job.mediaUrl" alt="" loading="lazy"> }
+              @if (posted(job)[0]; as first) {
+                <button type="button" class="play-open" [title]="'Open on ' + first.platform"
+                        [attr.aria-label]="'Open on ' + first.platform" (click)="open(job, first)">
+                  <span class="play-badge">
+                    <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M9 6.5l9 5.5-9 5.5z"/></svg>
+                  </span>
+                </button>
               }
             </div>
           }
@@ -207,8 +215,11 @@ const PIN_KEY = 'socioflow:pinned-posts';
             @if (primary(job).name) {
               <span class="account-chip">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19a7 7 0 0114 0"/></svg>
-                {{ primary(job).name }}
+                {{ workspace() || primary(job).name }}
               </span>
+            }
+            @for (r of posted(job); track r.accountId) {
+              <button class="id-chip" type="button" (click)="open(job, r)">▶ View on {{ r.platform }}</button>
             }
           </div>
         </div>
@@ -216,6 +227,12 @@ const PIN_KEY = 'socioflow:pinned-posts';
         @if (job.status === 'Failed' || job.status === 'Partial' || job.status === 'Interrupted') {
           <div class="post-card-actions">
             <button class="sm" (click)="retry(job)">Retry failed</button>
+          </div>
+        }
+        @if (job.status === 'Draft') {
+          <div class="post-card-actions">
+            <button class="sm" [disabled]="publishing() === job.jobId" (click)="publishDraft(job)">Publish now</button>
+            <button class="plain sm" (click)="deleteDraft(job)">Delete</button>
           </div>
         }
         @if (job.status === 'Scheduled') {
@@ -245,6 +262,8 @@ export class History implements OnDestroy {
   menuFor = signal<string | null>(null);
   copied = signal<string | null>(null);
   message = signal('No posts yet.');
+  workspace = signal('');
+  publishing = signal<string | null>(null);
 
   platforms = computed(() => {
     const set = new Set<string>();
@@ -285,6 +304,8 @@ export class History implements OnDestroy {
   }, 3000);
 
   constructor() {
+    this.http.get<{ name?: string }>('/api/workspace')
+      .subscribe({ next: w => this.workspace.set(w.name ?? ''), error: () => {} });
     this.route.queryParamMap.subscribe(params => {
       const filter = params.get('filter');
       if (filter === 'failed' || filter === 'scheduled' || filter === 'done' || filter === 'drafts' || filter === 'all') {
@@ -364,6 +385,37 @@ export class History implements OnDestroy {
   retry(job: Job) {
     if (job.status === 'Interrupted' && !confirm('Did you check the account? Retrying may post twice.')) return;
     this.http.post(`/api/posts/${job.jobId}/retry`, {}).subscribe(() => this.load());
+  }
+
+  posted(job: Job) {
+    return job.results.filter(r => r.success && r.postId && r.accountId);
+  }
+
+  open(job: Job, r: JobResult) {
+    // open the tab now, or the browser blocks it as a pop-up
+    const tab = window.open('', '_blank');
+    if (!tab) return;
+    tab.opener = null;
+    const go = () => tab.location.href = `/api/posts/${job.jobId}/open/${r.accountId}`;
+    // renew the login first: a page visit cannot do that by itself
+    this.http.post('/api/auth/refresh', {}).subscribe({ next: go, error: go });
+  }
+
+  publishDraft(job: Job) {
+    if (!confirm('Publish this draft now?')) return;
+    this.publishing.set(job.jobId);
+    this.http.post(`/api/posts/${job.jobId}/publish`, {}).subscribe({
+      next: () => { this.publishing.set(null); this.load(); },
+      error: e => {
+        this.publishing.set(null);
+        alert(e.error?.error ?? 'Could not publish this draft.');
+      }
+    });
+  }
+
+  deleteDraft(job: Job) {
+    if (!confirm('Delete this draft?')) return;
+    this.http.delete(`/api/posts/${job.jobId}/draft`).subscribe(() => this.load());
   }
 
   cancel(job: Job) {

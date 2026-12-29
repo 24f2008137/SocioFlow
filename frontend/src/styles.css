@@ -380,7 +380,9 @@ button.sm, .button.sm { padding: .43rem .75rem; font-size: .8rem; }
 button.lg, .button.lg { padding: .8rem 1.3rem; font-size: .93rem; }
 button.block, .button.block { width: 100%; }
 
-input:not([type=checkbox]):not([type=radio]):not([type=file]),
+/* :where() keeps the reset at zero extra specificity so scoped rules
+   (.search-wrap input, .palette-input input, input:focus …) still win */
+input:where(:not([type=checkbox]):not([type=radio]):not([type=file])),
 textarea, select {
   width: 100%;
   padding: .55rem .75rem;

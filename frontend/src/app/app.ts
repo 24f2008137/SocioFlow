@@ -69,7 +69,8 @@ export class App {
       .subscribe({
         next: me => {
           this.me.set(me);
-          this.landing.set(this.primaryUrl === '/');
+          // 200 = signed in: the shell always wraps the page, even at "/"
+          this.landing.set(false);
         },
         error: err => {
           this.me.set(null);
