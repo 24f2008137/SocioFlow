@@ -165,3 +165,46 @@ full-width under 700px, so 1366×768 and smaller never scroll sideways.
   without a session → 401 (auth required, as designed).
 - **Database:** both migrations applied (`20261229_phase1_post_history.sql`,
   `20261229_phase2_composer.sql`); no data deleted.
+
+
+---
+
+## UI spec run (5 steps) — 2026-12-29
+
+Baseline + Step 1 `84ccba6` · Step 2 `78f717a` · Step 3 `f1752c5` · Step 4 `381d007` · Step 5 `2e0a128`.
+All commits local only, nothing pushed.
+
+- **Step 1 — rename:** every user-visible "SocioFlow" is now "Publishr" (tab title, emails incl.
+  recovery/OTP, authenticator label, Swagger title, UI copy). Kept as-is per spec: folders, namespaces,
+  DB/config keys, token issuer/audience, encryption strings, OAuth URLs, `SocioFlow.exe`, README.
+- **Step 2 — landing:** signed-out visitors at `/` get the public Publishr landing page (hero, supported
+  platforms, features, Sign in / Get started); signed-in users get the app Home. `HomeGate` probes
+  `/api/auth/me`; the shell hides its chrome while the landing is up.
+- **Step 3 — composer:** toolbar (account search, platform filter, Reset), one horizontal row of round
+  avatars greyed until selected, compact media box (Image/Video buttons + drag-drop), ONE caption box
+  (no link field, no big dropzone), Schedule/Now/Draft row, full-width bottom button, unframed sections.
+- **Step 4 — per-account settings:** one collapsed row per selected account (platform icon, char count,
+  handle, avatar) expanding to that account's options — FB/IG: Feed/Story/Reel + first comment +
+  "Write a different caption"; IG: collaborators (max 3) + AI label; YT: Video/Short + title + visibility
+  + different-caption toggle. Unfit types are disabled with the reason (needs image/video, Reel needs a
+  video, Story ≤60 s, Short ≤3 min). Options ride on `PostTarget.Options` in `request_json`, so the
+  worker applies them for scheduled posts, drafts and retry; per-account shape (story vs feed), caption
+  (account id overrides platform key), title/privacy are resolved per target. IG: reel guard,
+  collaborators + `ai_label`, best-effort first comment. FB: Reels via `/video_reels` three-phase
+  upload, best-effort first comment. New scopes for new connections: `instagram_manage_comments`,
+  `pages_manage_engagement`.
+- **Step 5 — preview:** ONE preview at a time — avatar tabs + left/right arrows, textured backdrop with
+  faded placeholder posts above/below, centered phone-width card, footer with the selected time and that
+  account's char count. Separate component per platform AND post type (`frontend/src/app/previews.ts`):
+  FB grey feed gaps + page header + Like/Comment/Send/Share; IG white feed + heart/comment/repost/share/
+  bookmark; Story/Reel full-height 9:16 with their own overlays; YT video card + Shorts layout. Real
+  avatar/name/media/caption from the composer; IG/FB without media say the post needs an image or video;
+  no invented likes or comment counts anywhere.
+
+**Verified at the end of the run:** `npm run build` clean (only the pre-existing `qrcode` warning);
+`ng test` 2/2; full `dotnet build` 0 errors after stopping the app; bundle warning budget raised
+500 → 550 kB for the preview components.
+
+**Could not be done:** `SOCIOFLOW_SPEC.md` does not exist anywhere in the repo (rules were taken from
+the prompt); `docs/design/` screenshots and the chat-pasted images are not on disk, so steps 2–5 were
+implemented from the written spec text alone — visual details may differ from the mockups.
