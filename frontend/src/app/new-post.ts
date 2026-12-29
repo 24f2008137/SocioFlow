@@ -5,6 +5,9 @@ import { Router, RouterLink } from '@angular/router';
 import { Subscription, firstValueFrom, timeout } from 'rxjs';
 import { Account } from './accounts';
 import { Avatar, PlatformIcon, charLimit, platformKey, platformLabel } from './platform';
+import {
+  PvData, PvFbFeed, PvFbReel, PvFbStory, PvIgFeed, PvIgReel, PvIgStory, PvYtShort, PvYtVideo
+} from './previews';
 
 const MB = 1024 * 1024;
 
@@ -25,7 +28,10 @@ interface AccOpts {
 
 @Component({
   selector: 'app-new-post',
-  imports: [DecimalPipe, RouterLink, Avatar, PlatformIcon],
+  imports: [
+    DecimalPipe, RouterLink, Avatar, PlatformIcon,
+    PvIgFeed, PvIgStory, PvIgReel, PvFbFeed, PvFbStory, PvFbReel, PvYtVideo, PvYtShort
+  ],
   host: {
     '(window:beforeunload)': 'warn($event)',
     '(keydown)': 'onKey($event)'
@@ -343,86 +349,68 @@ interface AccOpts {
 
           <!-- ------------------------------------------------------ previews -->
           <div class="drawer-previews">
-            @if (!selectedPlatforms().length) {
+            @if (!selectedAccounts().length) {
               <div class="preview-placeholder">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
                 <strong>Select accounts to see previews</strong>
                 <span class="muted">Your post appears here exactly as each platform will show it.</span>
               </div>
             } @else {
-              @for (p of selectedPlatforms(); track p) {
-                <div class="preview-frame">
-                  <div class="preview-label">
-                    <sf-platform [platform]="p" [label]="platformLabel(p)"></sf-platform>
-                    {{ platformLabel(p) }}
-                  </div>
+              <!-- one preview at a time: avatar tabs + arrows -->
+              <div class="pv-tabs">
+                <button class="pv-arrow" type="button" [disabled]="pvIdx() <= 0" (click)="stepPv(-1)"
+                        aria-label="Previous preview">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+                </button>
+                @for (a of selectedAccounts(); track a.accountId; let i = $index) {
+                  <button class="pv-tab" type="button" [class.on]="i === pvIdx()" (click)="pvIndex.set(i)"
+                          [title]="a.displayName" [attr.aria-label]="'Preview ' + a.displayName"
+                          [attr.aria-pressed]="i === pvIdx()">
+                    <sf-avatar [src]="a.pictureUrl" [name]="a.displayName" [size]="28" [badge]="a.platform"></sf-avatar>
+                  </button>
+                }
+                <button class="pv-arrow" type="button" [disabled]="pvIdx() >= selectedAccounts().length - 1"
+                        (click)="stepPv(1)" aria-label="Next preview">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+                </button>
+              </div>
 
-                  @switch (p) {
-                    @case ('youtube') {
-                      <div class="pv pv-yt">
-                        <div class="pv-media wide">
-                          @if (preview(); as src) {
-                            @if (isVideo()) { <video [src]="src" muted controls></video> }
-                            @else {
-                              <img [src]="src" alt="">
-                              <span class="pv-play"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M9 6.5l9 5.5-9 5.5z"/></svg></span>
-                            }
-                          } @else {
-                            <span class="pv-noop">Your video appears here</span>
-                          }
-                        </div>
-                        <div class="pv-body">
-                          <strong>{{ ytTitle() }}</strong>
-                          <span class="muted">{{ previewAccount(p)?.displayName }} · YouTube</span>
-                        </div>
-                      </div>
-                    }
-                    @case ('facebook') {
-                      <div class="pv pv-fb">
-                        <div class="pv-head">
-                          <sf-avatar [src]="previewAccount(p)?.pictureUrl" [name]="previewAccount(p)?.displayName ?? ''"
-                                    [size]="36" [badge]="p"></sf-avatar>
-                          <div class="pv-who">
-                            <strong>{{ previewAccount(p)?.displayName }}</strong>
-                            <span class="muted">Now · 🌐</span>
-                          </div>
-                        </div>
-                        <div class="pv-text">{{ caption() || 'Your caption appears here' }}</div>
-                        <div class="pv-media">
-                          @if (preview(); as src) {
-                            @if (isVideo()) { <video [src]="src" muted controls></video> }
-                            @else { <img [src]="src" alt=""> }
-                          } @else {
-                            <span class="pv-noop">Your photo appears here</span>
-                          }
-                        </div>
-                      </div>
-                    }
-                    @default {
-                      <div class="pv pv-ig">
-                        <div class="pv-head">
-                          <sf-avatar [src]="previewAccount(p)?.pictureUrl" [name]="previewAccount(p)?.displayName ?? ''"
-                                    [size]="30" [badge]="p"></sf-avatar>
-                          <strong class="pv-handle">{{ previewAccount(p)?.username || previewAccount(p)?.displayName }}</strong>
-                          <span class="pv-more" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>
-                          </span>
-                        </div>
-                        <div class="pv-media square">
-                          @if (preview(); as src) {
-                            @if (isVideo()) { <video [src]="src" muted controls></video> }
-                            @else { <img [src]="src" alt=""> }
-                          } @else {
-                            <span class="pv-noop">Your photo appears here</span>
-                          }
-                        </div>
-                        <div class="pv-text"><strong>{{ previewAccount(p)?.username || previewAccount(p)?.displayName }}</strong> {{ caption() || 'Your caption appears here' }}</div>
-                        <div class="pv-meta">Now</div>
-                      </div>
-                    }
+              <!-- textured stage, one phone-width card, faded placeholders around it -->
+              <div class="pv-stage">
+                <div class="pv-ghost" aria-hidden="true">
+                  <span class="pv-ghost-av"></span>
+                  <span class="pv-ghost-line w60"></span>
+                  <span class="pv-ghost-line w40"></span>
+                  <span class="pv-ghost-block"></span>
+                </div>
+
+                <div class="pv-phone">
+                  @switch (pvKind()) {
+                    @case ('ig-feed') { <pv-ig-feed [data]="pvData()!"></pv-ig-feed> }
+                    @case ('ig-story') { <pv-ig-story [data]="pvData()!"></pv-ig-story> }
+                    @case ('ig-reel') { <pv-ig-reel [data]="pvData()!"></pv-ig-reel> }
+                    @case ('fb-feed') { <pv-fb-feed [data]="pvData()!"></pv-fb-feed> }
+                    @case ('fb-story') { <pv-fb-story [data]="pvData()!"></pv-fb-story> }
+                    @case ('fb-reel') { <pv-fb-reel [data]="pvData()!"></pv-fb-reel> }
+                    @case ('yt-video') { <pv-yt-video [data]="pvData()!"></pv-yt-video> }
+                    @case ('yt-short') { <pv-yt-short [data]="pvData()!"></pv-yt-short> }
                   }
                 </div>
-              }
+
+                <div class="pv-ghost" aria-hidden="true">
+                  <span class="pv-ghost-av"></span>
+                  <span class="pv-ghost-line w60"></span>
+                  <span class="pv-ghost-line w40"></span>
+                  <span class="pv-ghost-block"></span>
+                </div>
+              </div>
+
+              <div class="pv-foot">
+                <span class="pv-foot-when">{{ pvWhen() }}</span>
+                <span class="pv-foot-count" [class.bad]="pvOver()">
+                  {{ pvLen() | number }} / {{ pvLimit() | number }}
+                </span>
+              </div>
             }
           </div>
         </div>
@@ -761,14 +749,75 @@ export class NewPost implements OnDestroy {
 
   /* -------------------------------------------------------------- publishing */
 
-  ytTitle() {
-    const line = this.caption().split('\n').find(l => l.trim()) ?? '';
-    return line.trim().slice(0, 100) || 'Your video title';
+  /* -------------------------------------------------------------- previews */
+
+  /** which selected account is shown; only one preview at a time */
+  pvIndex = signal(0);
+  pvIdx = computed(() => {
+    const n = this.selectedAccounts().length;
+    return n ? Math.min(this.pvIndex(), n - 1) : 0;
+  });
+  pvAccount = computed(() => this.selectedAccounts()[this.pvIdx()] ?? null);
+
+  stepPv(dir: number) {
+    const n = this.selectedAccounts().length;
+    if (!n) return;
+    this.pvIndex.set(Math.max(0, Math.min(n - 1, this.pvIdx() + dir)));
   }
 
-  previewAccount(platform: string) {
-    return this.selectedAccounts().find(a => platformKey(a.platform) === platform);
-  }
+  /** one component per platform AND post type */
+  pvKind = computed(() => {
+    const a = this.pvAccount();
+    if (!a) return '';
+    const key = platformKey(a.platform);
+    const type = this.effectiveType(a) ?? (key === 'youtube' ? 'video' : 'feed');
+    if (key === 'youtube') return type === 'short' ? 'yt-short' : 'yt-video';
+    if (key === 'facebook') return `fb-${type}`;
+    return `ig-${type}`;
+  });
+
+  pvWhen = () => {
+    if (this.when() === 'draft') return 'Draft';
+    if (this.when() === 'schedule' && this.time()) {
+      const at = new Date(this.time());
+      if (!Number.isNaN(at.getTime())) {
+        return at.toLocaleString(undefined, {
+          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+        });
+      }
+    }
+    return 'Now';
+  };
+
+  pvData = computed<PvData | null>(() => {
+    const a = this.pvAccount();
+    if (!a) return null;
+    const key = platformKey(a.platform);
+    const caption = this.effCaption(a);
+    const own = this.opt(a.accountId);
+    const title = key === 'youtube'
+      ? (own.title ?? '').trim() || caption.split('\n').find(l => l.trim())?.trim().slice(0, 100)
+        || 'Your video title'
+      : '';
+    return {
+      account: a,
+      caption,
+      media: this.preview(),
+      isVideo: this.isVideo(),
+      when: this.pvWhen(),
+      title
+    };
+  });
+
+  pvLen = () => {
+    const a = this.pvAccount();
+    return a ? this.effLen(a) : this.caption().length;
+  };
+  pvLimit = () => {
+    const a = this.pvAccount();
+    return a ? charLimit(a.platform) : 2200;
+  };
+  pvOver = () => this.pvLen() > this.pvLimit();
 
   async submit() {
     this.busy.set(true);
