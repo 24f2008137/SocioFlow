@@ -13,7 +13,15 @@ public class JobRow
     public DateTime CreatedAt { get; set; }
     public DateTime? PublishAt { get; set; }
     public string? RequestJson { get; set; }
+    public string? Caption { get; set; }
+    public string? MediaUrl { get; set; }
+    public string? MediaType { get; set; }
+    public string? ThumbnailUrl { get; set; }
+    public string? CreatedBy { get; set; }
 }
+
+// what the history endpoint shows for one account
+public record AccountBrief(string? Name, string? Handle, string? Avatar, string? Platform);
 
 public class DueRow
 {
@@ -47,12 +55,51 @@ public static class PostEndpoints
     private static string? Tenant(ClaimsPrincipal u) =>
         u.HasClaim("role", "Owner") || u.HasClaim("role", "ApiKey") ? u.FindFirstValue("tenant_id") : null;
 
-    private static object View(JobRow j, PostQueue? queue = null) => new
+    private static object View(JobRow j, PostQueue? queue,
+        IReadOnlyDictionary<string, AccountBrief> accounts, IReadOnlyDictionary<string, string> users) => new
     {
         stage = queue?.Stages.GetValueOrDefault(j.JobId),
         jobId = j.JobId, status = j.Status, createdAt = j.CreatedAt, publishAt = j.PublishAt,
-        results = JsonSerializer.Deserialize<List<TargetResult>>(j.ResultJson ?? "[]", Web)
+        caption = j.Caption, mediaUrl = j.MediaUrl, mediaType = j.MediaType, thumbnailUrl = j.ThumbnailUrl,
+        createdBy = j.CreatedBy is { } by && users.TryGetValue(by, out var name) ? name : null,
+        accounts = JobAccounts(j, accounts),
+        results = (JsonSerializer.Deserialize<List<TargetResult>>(j.ResultJson ?? "[]", Web) ?? [])
+            .Select(r => new
+            {
+                r.AccountId, r.Platform, r.Success, r.PostId, r.Error,
+                account = r.AccountId is { } id && accounts.TryGetValue(id, out var a) ? a : null
+            })
     };
+
+    // scheduled and queued jobs have no results yet, so read the accounts from the request
+    private static List<AccountBrief> JobAccounts(JobRow j, IReadOnlyDictionary<string, AccountBrief> accounts)
+    {
+        if (string.IsNullOrWhiteSpace(j.RequestJson)) return [];
+        var request = JsonSerializer.Deserialize<CreatePostRequest>(j.RequestJson, Web);
+        var found = new List<AccountBrief>();
+        foreach (var id in request?.Platforms?.Select(p => p.AccountId).OfType<string>().Distinct() ?? [])
+            if (accounts.TryGetValue(id, out var a)) found.Add(a);
+        return found;
+    }
+
+    // names, handles and avatars used by every job in one response
+    private static async Task<(Dictionary<string, AccountBrief> Accounts, Dictionary<string, string> Users)> ContextAsync(
+        MySqlConnection db, string tenantId)
+    {
+        var accounts = new Dictionary<string, AccountBrief>(StringComparer.Ordinal);
+        foreach (var row in await db.QueryAsync(
+            "SELECT account_id AS AccountId, display_name AS DisplayName, username AS Username, " +
+            "profile_picture_url AS PictureUrl, platform AS Platform FROM social_accounts WHERE tenant_id = @tenantId",
+            new { tenantId }))
+            accounts[(string)row.AccountId] = new AccountBrief((string?)row.DisplayName, (string?)row.Username,
+                (string?)row.PictureUrl, (string?)row.Platform);
+
+        var users = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var row in await db.QueryAsync(
+            "SELECT user_id AS UserId, full_name AS FullName FROM users WHERE tenant_id = @tenantId", new { tenantId }))
+            users[(string)row.UserId] = (string)row.FullName;
+        return (accounts, users);
+    }
 
     // replies at once; the worker does the publishing
     private static async Task<IResult> Create(CreatePostRequest body, ClaimsPrincipal user,
@@ -61,7 +108,9 @@ public static class PostEndpoints
         var tenantId = Tenant(user);
         if (tenantId is null) return Results.StatusCode(403);
         var hasMedia = body.MediaUrls is { Count: > 0 } || body.MediaIds is { Count: > 0 };
-        if (string.IsNullOrWhiteSpace(body.Content) && !hasMedia) return Results.BadRequest(new { error = "EMPTY_POST" });
+        var hasCaption = !string.IsNullOrWhiteSpace(body.Content)
+            || body.Captions?.Values.Any(v => !string.IsNullOrWhiteSpace(v)) == true;
+        if (!hasCaption && !hasMedia && !body.Draft) return Results.BadRequest(new { error = "EMPTY_POST" });
         if (body.Platforms is not { Count: > 0 and <= 10 }) return Results.BadRequest(new { error = "PLATFORMS_REQUIRED" });
         if ((body.MediaUrls?.Count ?? 0) + (body.MediaIds?.Count ?? 0) > 1)
             return Results.BadRequest(new { error = "ONE_FILE_ONLY" });
@@ -69,22 +118,58 @@ public static class PostEndpoints
         var publishAt = body.PublishAt?.ToUniversalTime();
         // uploaded files are kept for 7 days, so do not schedule further ahead
         if (publishAt > DateTime.UtcNow.AddDays(6)) return Results.BadRequest(new { error = "SCHEDULE_MAX_6_DAYS" });
-        return await AddAsync(db, queue, tenantId, body, publishAt > DateTime.UtcNow.AddMinutes(1) ? publishAt : null);
+        return await AddAsync(db, queue, tenantId, body,
+            publishAt > DateTime.UtcNow.AddMinutes(1) ? publishAt : null, user.FindFirstValue("sub"));
     }
 
     private static async Task<IResult> AddAsync(MySqlConnection db, PostQueue queue, string tenantId,
-        CreatePostRequest body, DateTime? publishAt)
+        CreatePostRequest body, DateTime? publishAt, string? userId)
     {
         var jobId = Guid.CreateVersion7().ToString();
-        var status = publishAt is null ? "Queued" : "Scheduled";
+        // a draft is saved as-is and never enters the queue until it is published
+        var status = body.Draft ? "Draft" : publishAt is null ? "Queued" : "Scheduled";
+        // caption and media are stored on the job itself, for scheduled posts too
+        var captionText = !string.IsNullOrWhiteSpace(body.Content) ? body.Content
+            : body.Captions?.Values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        var caption = captionText?.Trim();
+        var mediaUrl = body.MediaUrls?.FirstOrDefault(u => !string.IsNullOrWhiteSpace(u));
+        var mediaType = await MediaTypeAsync(db, mediaUrl, body);
         await db.ExecuteAsync("sp_job_add", new
         {
             p_job_id = jobId, p_tenant_id = tenantId, p_status = status, p_publish_at = publishAt,
-            p_request = JsonSerializer.Serialize(body, Web)
+            p_request = JsonSerializer.Serialize(body, Web),
+            p_caption = caption, p_media_url = mediaUrl, p_media_type = mediaType, p_created_by = userId
         }, commandType: CommandType.StoredProcedure);
-        if (publishAt is null) await queue.Jobs.Writer.WriteAsync(new(jobId, tenantId, body));
+        if (publishAt is null && !body.Draft) await queue.Jobs.Writer.WriteAsync(new(jobId, tenantId, body));
         return Results.Json(new { jobId, status }, statusCode: 202);
     }
+
+    private static async Task<string?> MediaTypeAsync(MySqlConnection db, string? mediaUrl, CreatePostRequest body)
+    {
+        if (!string.IsNullOrWhiteSpace(mediaUrl))
+        {
+            var path = mediaUrl.Split('?')[0].ToLowerInvariant();
+            if (path.EndsWith(".mp4")) return "video/mp4";
+            if (path.EndsWith(".jpg") || path.EndsWith(".jpeg")) return "image/jpeg";
+            if (path.EndsWith(".png")) return "image/png";
+            return null;
+        }
+        if (body.MediaIds is not { Count: > 0 }) return null;
+        return await db.ExecuteScalarAsync<string?>(
+            "SELECT content_type FROM media_files WHERE media_id = @id", new { id = body.MediaIds[0] });
+    }
+
+    // matches the platform keys the frontend uses for per-platform captions
+    public static string CaptionKey(string platform) => platform.ToLowerInvariant() switch
+    {
+        var p when p.Contains("insta") => "instagram",
+        var p when p.Contains("face") => "facebook",
+        var p when p.Contains("you") || p.Contains("tube") => "youtube",
+        var p when p.Contains("tik") => "tiktok",
+        var p when p.Contains("linked") => "linkedin",
+        var p when p == "x" || p.Contains("twitter") => "x",
+        var p => p
+    };
 
     private static Task<JobRow?> FindAsync(MySqlConnection db, string tenantId, string id) =>
         db.QuerySingleOrDefaultAsync<JobRow?>("sp_job_get",
@@ -97,14 +182,17 @@ public static class PostEndpoints
         if (tenantId is null) return Results.StatusCode(403);
         var row = await FindAsync(db, tenantId, id);
         if (row?.RequestJson is null) return Results.NotFound();
-        if (row.Status is not ("Failed" or "Partial" or "Interrupted"))
+        // drafts retry into a real publish, the rest retry only what failed
+        if (row.Status is not ("Failed" or "Partial" or "Interrupted" or "Draft"))
             return Results.Conflict(new { error = "NOTHING_TO_RETRY" });
 
         var done = JsonSerializer.Deserialize<List<TargetResult>>(row.ResultJson ?? "[]", Web)!
             .Where(r => r.Success).Select(r => r.AccountId).ToHashSet();
         var body = JsonSerializer.Deserialize<CreatePostRequest>(row.RequestJson, Web)!;
         var left = body.Platforms!.Where(t => !done.Contains(t.AccountId)).ToList();
-        return await AddAsync(db, queue, tenantId, body with { Platforms = left, PublishAt = null }, null);
+        return await AddAsync(db, queue, tenantId,
+            body with { Platforms = left, PublishAt = null, Draft = false }, null,
+            user.FindFirstValue("sub"));
     }
 
     private static async Task<IResult> Cancel(string id, ClaimsPrincipal user, MySqlConnection db)
@@ -122,7 +210,8 @@ public static class PostEndpoints
         if (tenantId is null) return Results.StatusCode(403);
         var rows = await db.QueryAsync<JobRow>("sp_job_list", new { p_tenant_id = tenantId },
             commandType: CommandType.StoredProcedure);
-        return Results.Ok(rows.Select(r => View(r)));
+        var (accounts, users) = await ContextAsync(db, tenantId);
+        return Results.Ok(rows.Select(r => View(r, null, accounts, users)));
     }
 
     private static async Task<IResult> Get(string id, ClaimsPrincipal user, MySqlConnection db, PostQueue queue)
@@ -130,7 +219,9 @@ public static class PostEndpoints
         var tenantId = Tenant(user);
         if (tenantId is null) return Results.StatusCode(403);
         var row = await FindAsync(db, tenantId, id);
-        return row is null ? Results.NotFound() : Results.Ok(View(row, queue));
+        if (row is null) return Results.NotFound();
+        var (accounts, users) = await ContextAsync(db, tenantId);
+        return Results.Ok(View(row, queue, accounts, users));
     }
 }
 
@@ -287,6 +378,13 @@ public class PostWorker(PostQueue queue, IServiceScopeFactory scopes) : Backgrou
                         if (preparedPath is null)
                             (preparedPath, prepProblem) = await VideoPrep.RunAsync(videoPath, body.Story);
                         send = content with { VideoPath = preparedPath };
+                    }
+                    // a per-platform caption replaces the shared one when the author wrote one
+                    if (body.Captions is not null
+                        && body.Captions.TryGetValue(PostEndpoints.CaptionKey(row.Platform), out var platformCaption)
+                        && !string.IsNullOrWhiteSpace(platformCaption))
+                    {
+                        send = send with { Text = platformCaption.Trim() };
                     }
                     result = row.Platform != "YouTube" && prepProblem is not null
                         ? PublishResult.Fail(prepProblem)

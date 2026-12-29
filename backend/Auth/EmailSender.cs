@@ -30,7 +30,7 @@ public class EmailSender(IConfiguration cfg, ILogger<EmailSender> log, IHostEnvi
         var user = cfg["Smtp:User"];
         var pass = cfg["Smtp:Pass"]?.Replace(" ", "");
         var from = cfg["Smtp:From"] ?? user ?? "no-reply@localhost";
-        var fromName = cfg["Smtp:FromName"] ?? "SocioFlow";
+        var fromName = cfg["Smtp:FromName"] ?? "Publishr";
 
         var innerHtml = html.Replace("<a href=", "<a style=\"color:#4f46e5;font-weight:bold;\" href=");
         var htmlDoc = $"""
@@ -38,7 +38,7 @@ public class EmailSender(IConfiguration cfg, ILogger<EmailSender> log, IHostEnvi
             <html>
             <body style="margin:0;padding:0;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1a1d21;">
               <div style="max-width:520px;margin:32px auto;background:#ffffff;border-radius:10px;padding:32px;border:1px solid #e5e7eb;">
-                <h2 style="margin:0 0 20px;color:#4f46e5;font-size:24px;">SocioFlow</h2>
+                <h2 style="margin:0 0 20px;color:#4f46e5;font-size:24px;">Publishr</h2>
                 <div style="font-size:15px;line-height:1.6;color:#374151;">{innerHtml}</div>
                 <hr style="border:none;border-top:1px solid #e5e7eb;margin:28px 0 16px;">
                 <p style="font-size:12px;color:#9ca3af;margin:0;">If you did not request this email, you can safely ignore it.</p>

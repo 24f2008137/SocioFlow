@@ -69,7 +69,7 @@ public static class AuthSecurityEndpoints
             if (user?.Status == "PendingVerification")
             {
                 await SendEmailTokenAsync(db, user.UserId, email, "EmailVerification",
-                    "Verify your SocioFlow email",
+                    "Verify your Publishr email",
                     "Click to verify your email address.",
                     cfg["App:PublicUrl"] ?? "https://localhost:4200", "/verify-email?token=", mail, 24);
             }
@@ -87,7 +87,7 @@ public static class AuthSecurityEndpoints
             if (user is not null && user.Status is "Active" or "PendingVerification")
             {
                 await SendEmailTokenAsync(db, user.UserId, email, "PasswordReset",
-                    "Reset your SocioFlow password",
+                    "Reset your Publishr password",
                     "Click to set a new password. This link expires in 1 hour and works once.",
                     cfg["App:PublicUrl"] ?? "https://localhost:4200", "/login?reset=", mail, 1);
             }
@@ -165,6 +165,10 @@ public static class AuthSecurityEndpoints
         if (user is null || !user.TwoFactorEnabled || user.Status != "Active")
             return Err("ACCOUNT_DISABLED", 403);
 
+        var login = await db.QuerySingleOrDefaultAsync<UserRow?>("sp_auth_get_user_for_login",
+            new { p_email = user.Email }, commandType: CommandType.StoredProcedure);
+        if (login?.LockoutEnd > DateTime.UtcNow) return Err("ACCOUNT_LOCKED", 429);
+
         var ok = body.IsRecovery
             ? await ConsumeRecovery(db, user.UserId, body.Code)
             : CheckTotp(user, body.Code, protector);
@@ -202,11 +206,11 @@ public static class AuthSecurityEndpoints
             new { p_user_id = user.UserId, p_secret = enc }, commandType: CommandType.StoredProcedure);
         if (n == 0) return Err("ALREADY_ENABLED", 400);
 
-        var label = Uri.EscapeDataString($"SocioFlow:{user.Email}");
+        var label = Uri.EscapeDataString($"Publishr:{user.Email}");
         return Results.Ok(new
         {
             secret,
-            otpauth = $"otpauth://totp/{label}?secret={secret}&issuer=SocioFlow&digits=6&period=30"
+            otpauth = $"otpauth://totp/{label}?secret={secret}&issuer=Publishr&digits=6&period=30"
         });
     }
 

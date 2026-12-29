@@ -50,12 +50,25 @@ public static class AuthEndpoints
             new AuthenticationProperties { RedirectUri = "/api/auth/google/callback" },
             ["Google"]));
         auth.MapGet("/google/callback", GoogleCallback);
-        auth.MapGet("/me", (ClaimsPrincipal u) => Results.Ok(new
+        auth.MapGet("/me", async (ClaimsPrincipal u, MySqlConnection db) =>
         {
-            userId = u.FindFirstValue("sub"),
-            role = u.FindFirstValue("role"),
-            tenantId = u.FindFirstValue("tenant_id")
-        })).RequireAuthorization();
+            var userId = u.FindFirstValue("sub");
+            string? name = null, email = null;
+            if (userId is not null)
+            {
+                var row = await db.QueryFirstOrDefaultAsync(
+                    "SELECT full_name, email FROM users WHERE user_id = @userId", new { userId });
+                if (row is not null) { name = (string?)row.full_name; email = (string?)row.email; }
+            }
+            return Results.Ok(new
+            {
+                userId,
+                role = u.FindFirstValue("role"),
+                tenantId = u.FindFirstValue("tenant_id"),
+                name,
+                email
+            });
+        }).RequireAuthorization();
     }
 
     private static async Task<IResult> Register(RegisterRequest req, MySqlConnection db,
@@ -103,7 +116,7 @@ public static class AuthEndpoints
         }
 
         await AuthSecurityEndpoints.SendEmailTokenAsync(db, userId, email, "EmailVerification",
-            "Verify your SocioFlow email", "Welcome to SocioFlow! Click below to verify your email address.",
+            "Verify your Publishr email", "Welcome to Publishr! Click below to verify your email address.",
             cfg["App:PublicUrl"] ?? "https://localhost:4200", "/verify-email?token=", mail, 24);
 
         return Results.Json(new { message = "Registered. Check your inbox for a verification email." }, statusCode: 201);

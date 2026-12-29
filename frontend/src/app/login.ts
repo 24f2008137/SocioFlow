@@ -2,62 +2,114 @@ import { Component, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
+const GOOGLE_ICON = `<svg viewBox="0 0 24 24"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.27 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29A7.2 7.2 0 014.83 12c0-.8.14-1.57.38-2.29V6.62H1.29A11.97 11.97 0 000 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.27 2.7 1.29 6.62l3.98 3.09C6.22 6.86 8.87 4.75 12 4.75z"/></svg>`;
+
 @Component({
   selector: 'app-login',
   imports: [RouterLink],
   template: `
-    <div class="card" style="max-width:420px">
-      <h2>Sign in to SocioFlow</h2>
+    <div class="card auth-card">
       @if (mode() === 'login') {
-        <a class="button" href="/api/auth/google" style="display:inline-block; margin-bottom:10px">Sign in with Google</a>
-        <p class="muted">or use your email</p>
-        <div style="display:flex; flex-direction:column; gap:8px">
-          <input #email type="email" placeholder="Email" [value]="emailValue()">
-          <input #password type="password" placeholder="Password" (keyup.enter)="login(email.value, password.value)">
-          <button [disabled]="busy()" (click)="login(email.value, password.value)">{{ busy() ? 'Signing in...' : 'Sign in' }}</button>
+        <h2>Welcome back</h2>
+        <p class="muted" style="margin-bottom:1.15rem">Sign in to continue to your workspace.</p>
+        <a class="btn-google" href="/api/auth/google">${GOOGLE_ICON}Sign in with Google</a>
+        <div class="auth-divider">or use your email</div>
+        <div class="field">
+          <label for="li-email">Email</label>
+          <input id="li-email" #email type="email" placeholder="you@company.com" [value]="emailValue()">
         </div>
-        <p>
-          <button class="plain" type="button" (click)="mode.set('forgot'); error.set(''); notice.set('')">Forgot password?</button>
-        </p>
-        <hr style="opacity:0.15; margin:14px 0">
-        <p style="margin:0">New to SocioFlow? <a routerLink="/signup"><strong>Create an account</strong></a></p>
+        <div class="field">
+          <label for="li-password">Password</label>
+          <input id="li-password" #password type="password" placeholder="Your password"
+            (keyup.enter)="login(email.value, password.value)">
+        </div>
+        <button class="block" [disabled]="busy()" (click)="login(email.value, password.value)">
+          @if (busy()) { <span class="spinner"></span> }
+          {{ busy() ? 'Signing in…' : 'Sign in' }}
+        </button>
+        <div class="row" style="margin-top:.9rem; justify-content:center">
+          <button class="ghost sm" type="button" (click)="mode.set('forgot'); error.set(''); notice.set('')">
+            Forgot password?
+          </button>
+        </div>
+        <div class="auth-foot">New to Publishr? <a routerLink="/signup">Create an account</a></div>
       }
 
       @if (mode() === '2fa') {
-        <h3>Two-factor code</h3>
+        <h2>Two-factor code</h2>
         @if (!recovery()) {
-          <p class="muted">Enter the 6-digit code from your authenticator app.</p>
+          <p class="muted" style="margin-bottom:1.15rem">Enter the 6-digit code from your authenticator app.</p>
         } @else {
-          <p class="muted">Enter one recovery code (format xxxxx-xxxxx).</p>
+          <p class="muted" style="margin-bottom:1.15rem">Enter one recovery code (format xxxxx-xxxxx).</p>
         }
-        <input #code type="text" [attr.inputmode]="recovery() ? 'text' : 'numeric'" maxlength="15"
-          [attr.placeholder]="recovery() ? 'xxxxx-xxxxx' : '123456'" (keyup.enter)="login2fa(code.value)">
-        <button [disabled]="busy()" (click)="login2fa(code.value)">Verify</button>
-        <p><button class="plain" type="button" (click)="recovery.set(!recovery()); code.value=''">
-          {{ recovery() ? 'Use authenticator code' : 'Use a recovery code' }}</button></p>
+        <div class="field">
+          <input #code type="text" class="code-input" [attr.inputmode]="recovery() ? 'text' : 'numeric'" maxlength="15"
+            [attr.placeholder]="recovery() ? 'xxxxx-xxxxx' : '123456'" (keyup.enter)="login2fa(code.value)">
+        </div>
+        <button class="block" [disabled]="busy()" (click)="login2fa(code.value)">
+          @if (busy()) { <span class="spinner"></span> }
+          Verify
+        </button>
+        <div class="row" style="margin-top:.9rem; justify-content:center">
+          <button class="ghost sm" type="button" (click)="recovery.set(!recovery()); code.value = ''">
+            {{ recovery() ? 'Use authenticator code' : 'Use a recovery code' }}
+          </button>
+        </div>
       }
 
       @if (mode() === 'forgot') {
-        <h3>Reset password</h3>
-        <p class="muted">We send a one-time link to the email inbox. Only someone who can open that inbox can reset the password.</p>
-        <input #femail type="email" placeholder="Your email" [value]="emailValue()">
-        <button [disabled]="busy()" (click)="forgot(femail.value)">Send reset link</button>
-        <p><button class="plain" type="button" (click)="mode.set('login'); error.set(''); notice.set('')">Back to sign in</button></p>
+        <h2>Reset password</h2>
+        <p class="muted" style="margin-bottom:1.15rem">We send a one-time link to the email inbox. Only someone who can open that inbox can reset the password.</p>
+        <div class="field">
+          <label for="li-femail">Your email</label>
+          <input id="li-femail" #femail type="email" placeholder="you@company.com" [value]="emailValue()">
+        </div>
+        <button class="block" [disabled]="busy()" (click)="forgot(femail.value)">
+          @if (busy()) { <span class="spinner"></span> }
+          {{ busy() ? 'Sending…' : 'Send reset link' }}
+        </button>
+        <div class="row" style="margin-top:.9rem; justify-content:center">
+          <button class="ghost sm" type="button" (click)="mode.set('login'); error.set(''); notice.set('')">
+            Back to sign in
+          </button>
+        </div>
       }
 
       @if (mode() === 'reset') {
-        <h3>Choose a new password</h3>
-        <p class="muted">10 to 128 characters.</p>
-        <input #npw type="password" placeholder="New password" (keyup.enter)="reset(npw.value)">
-        <button [disabled]="busy()" (click)="reset(npw.value)">Update password</button>
-        <p><button class="plain" type="button" (click)="backToLogin()">Back to sign in</button></p>
+        <h2>Choose a new password</h2>
+        <p class="muted" style="margin-bottom:1.15rem">10 to 128 characters.</p>
+        <div class="field">
+          <label for="li-npw">New password</label>
+          <input id="li-npw" #npw type="password" placeholder="New password" (keyup.enter)="reset(npw.value)">
+        </div>
+        <button class="block" [disabled]="busy()" (click)="reset(npw.value)">
+          @if (busy()) { <span class="spinner"></span> }
+          {{ busy() ? 'Updating…' : 'Update password' }}
+        </button>
+        <div class="row" style="margin-top:.9rem; justify-content:center">
+          <button class="ghost sm" type="button" (click)="backToLogin()">Back to sign in</button>
+        </div>
       }
 
-      @if (notice()) { <p><span class="badge ok">{{ notice() }}</span></p> }
-      @if (canResend()) {
-        <p><button class="plain" type="button" (click)="resend()">Resend verification email</button></p>
+      @if (notice()) {
+        <div class="alert alert-ok" style="margin:1.1rem 0 0">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+          <span class="alert-body">{{ notice() }}</span>
+        </div>
       }
-      @if (error()) { <p><span class="badge bad">{{ error() }}</span></p> }
+      @if (canResend()) {
+        <div class="alert alert-info" style="margin:1rem 0 0">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg>
+          <span class="alert-body">Your email isn't verified yet.</span>
+          <button type="button" [disabled]="busy()" (click)="resend()">{{ busy() ? 'Sending…' : 'Resend email' }}</button>
+        </div>
+      }
+      @if (error()) {
+        <div class="alert alert-bad" style="margin:1.1rem 0 0">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 16.5h.01"/></svg>
+          <span class="alert-body">{{ error() }}</span>
+        </div>
+      }
     </div>
   `
 })

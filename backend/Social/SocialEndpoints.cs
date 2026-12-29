@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Dapper;
 using Microsoft.AspNetCore.WebUtilities;
 using MySqlConnector;
@@ -14,6 +15,8 @@ public class SocialAccountRow
     public string DisplayName { get; set; } = "";
     public string? Username { get; set; }
     public string? PictureUrl { get; set; }
+    [JsonPropertyName("type")]
+    public string AccountType { get; set; } = "Profile";
     public string? ParentAccountId { get; set; }
     public string Status { get; set; } = "";
     public DateTime? TokenExpiry { get; set; }
@@ -30,7 +33,9 @@ public class AccountTokenRow
 public record PostTarget(string? AccountId, string? Platform);
 public record CreatePostRequest(string? Content, List<string>? MediaUrls, List<PostTarget>? Platforms,
     List<string>? MediaIds = null, bool Story = false,
-    DateTime? PublishAt = null, string? Title = null, string? Privacy = null, bool MadeForKids = false);
+    DateTime? PublishAt = null, string? Title = null, string? Privacy = null, bool MadeForKids = false,
+    // per-platform overrides keyed by platform ("instagram", "facebook", …); Content stays the fallback
+    Dictionary<string, string>? Captions = null, bool Draft = false);
 public record TargetResult(string? AccountId, string? Platform, bool Success, string? PostId, string? Error);
 
 // All routes live here. Adding an app does not change this file.
@@ -52,6 +57,10 @@ public static class SocialEndpoints
     private static bool IsOwner(ClaimsPrincipal u) => u.FindFirstValue("role") == "Owner" && TenantId(u) != null;
     private static IResult Error(string code, int status) => Results.Json(new { error = code }, statusCode: status);
     private static string Trunc(string s, int max) => s.Length <= max ? s : s[..max];
+    // what the account is on its own network: a YouTube channel, a Facebook page, an Instagram profile
+    private static string AccountTypeFor(string platform) =>
+        platform.Equals("YouTube", StringComparison.OrdinalIgnoreCase) ? "Channel" :
+        platform.Equals("Facebook", StringComparison.OrdinalIgnoreCase) ? "Page" : "Profile";
     private static bool Same(string a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     private static CookieOptions StateOptions() => new()
@@ -114,6 +123,7 @@ public static class SocialEndpoints
                     p_username = a.Username,
                     p_picture_url = a.PictureUrl,
                     p_parent_account_id = parentId,
+                    p_account_type = AccountTypeFor(a.Platform),
                     p_encrypted_token = prot.Protect(a.Token, $"{tenantId}|{a.Platform}|{a.ExternalId}"),
                     p_key_version = prot.KeyVersion,
                     p_token_expiry = (DateTime?)null,
@@ -127,7 +137,8 @@ public static class SocialEndpoints
                 break;
             }
         }
-        return Results.Redirect($"/accounts?connected={saved.Count}");
+        // popup=1 lets the window that opened this one close itself when it is done
+        return Results.Redirect($"/accounts?connected={saved.Count}&popup=1");
     }
 
     private static async Task<IResult> ListAccounts(ClaimsPrincipal user, MySqlConnection db)

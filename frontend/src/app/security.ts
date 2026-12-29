@@ -1,71 +1,151 @@
 import { Component, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
+import { Router } from '@angular/router';
 import { toDataURL } from 'qrcode';
 
 @Component({
   selector: 'app-security',
   template: `
-    <h2>Security</h2>
-
-    <div class="card" style="max-width:560px">
-      <h3>Change password</h3>
-      <p class="muted">Requires your current password. Changing it signs out all other devices and cancels any unused reset links.</p>
-      <div style="display:flex; flex-direction:column; gap:8px; max-width:320px">
-        <input #cur type="password" placeholder="Current password" autocomplete="current-password">
-        <input #nw type="password" placeholder="New password (10-128 chars)" autocomplete="new-password">
-        <input #tfa type="text" inputmode="numeric" maxlength="15"
-          placeholder="Authenticator code (6 digits)"
-          [style.display]="enabled() ? '' : 'none'">
-        <button [disabled]="pwBusy()" (click)="changePassword(cur.value, nw.value, enabled() ? tfa.value : '')">
-          {{ pwBusy() ? 'Changing...' : 'Change password' }}
-        </button>
+    <div class="page-head">
+      <div>
+        <div class="page-eyebrow">Settings</div>
+        <h2>Security</h2>
+        <p>Protect your workspace with a strong password and two-factor authentication.</p>
       </div>
-      @if (pwMsg()) { <p><span class="badge ok">{{ pwMsg() }}</span></p> }
-      @if (pwErr()) { <p><span class="badge bad">{{ pwErr() }}</span></p> }
     </div>
 
-    <div class="card" style="max-width:560px">
-      <h3>Two-factor authentication (2FA)</h3>
-
-      @if (enabled()) {
-        <p><span class="badge ok">Enabled</span></p>
-        @if (!codes().length) {
-          <p class="muted">Enter a code from your authenticator app (or a recovery code) to turn 2FA off.</p>
-          <input #off type="text" placeholder="6-digit code" style="max-width:220px" (keyup.enter)="disable(off.value)">
-          <button (click)="disable(off.value)">Turn off 2FA</button>
-        }
-      } @else if (codes().length) {
-        <p><span class="badge ok">2FA is now on.</span></p>
-        <p><strong>Save these recovery codes somewhere safe.</strong> Each works once if you lose your phone:</p>
-        <ul>@for (c of codes(); track c) { <li><code>{{ c }}</code></li> }</ul>
-        <button (click)="download()">Download codes</button>
-      } @else if (qr()) {
-        <p>Open Google Authenticator / Authy, tap <strong>+</strong>, choose <strong>Scan QR code</strong> and scan this:</p>
-        <div style="background:#fff; padding:12px; display:inline-block; border-radius:8px">
-          <img [src]="qr()" width="220" height="220" alt="2FA QR code">
+    <div class="stack" style="max-width:720px">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Password</h3>
+            <div class="card-sub">Changing it signs out all other devices and cancels any unused reset links.</div>
+          </div>
         </div>
-        <details style="margin:.8rem 0">
-          <summary class="muted">Can't scan? Show manual key</summary>
-          <p><code style="font-size:1.05rem; user-select:all">{{ secret() }}</code></p>
-        </details>
-        <p class="muted">Enter the 6-digit code the app shows for <strong>SocioFlow</strong>:</p>
-        <input #code type="text" inputmode="numeric" maxlength="6" placeholder="123456"
-          style="max-width:220px" (keyup.enter)="enable(code.value)">
-        <button (click)="enable(code.value)">Enable 2FA</button>
-        <p><button class="plain" type="button" (click)="resetSetup()">Cancel / regenerate QR</button></p>
-      } @else {
-        <p><span class="badge bad">Off</span></p>
-        <p class="muted">Use an authenticator app on your phone to protect your login with a 6-digit code.</p>
-        <button (click)="setup()" [disabled]="busy()">{{ busy() ? 'Preparing...' : 'Set up 2FA' }}</button>
-      }
+        <div class="grid grid-2" style="max-width:560px">
+          <div class="field">
+            <label for="sec-cur">Current password</label>
+            <input id="sec-cur" #cur type="password" autocomplete="current-password" placeholder="Your current password">
+          </div>
+          <div class="field">
+            <label for="sec-nw">New password</label>
+            <input id="sec-nw" #nw type="password" autocomplete="new-password" placeholder="10 to 128 characters">
+          </div>
+          <div class="field" [hidden]="!enabled()">
+            <label for="sec-tfa">Authenticator code</label>
+            <input id="sec-tfa" #tfa type="text" inputmode="numeric" maxlength="15" class="code-input"
+              placeholder="6 digits">
+          </div>
+        </div>
+        <button [disabled]="pwBusy()" (click)="changePassword(cur.value, nw.value, enabled() ? tfa.value : '')">
+          @if (pwBusy()) { <span class="spinner"></span> }
+          {{ pwBusy() ? 'Changing…' : 'Change password' }}
+        </button>
+        @if (pwMsg()) {
+          <div class="alert alert-ok" style="margin-top:1rem; margin-bottom:0">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+            <span class="alert-body">{{ pwMsg() }}</span>
+          </div>
+        }
+        @if (pwErr()) {
+          <div class="alert alert-bad" style="margin-top:1rem; margin-bottom:0">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 16.5h.01"/></svg>
+            <span class="alert-body">{{ pwErr() }}</span>
+          </div>
+        }
+      </div>
 
-      @if (msg()) { <p><span class="badge ok">{{ msg() }}</span></p> }
-      @if (err()) { <p><span class="badge bad">{{ err() }}</span></p> }
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Two-factor authentication</h3>
+            <div class="card-sub">Use an authenticator app on your phone to protect your login with a 6-digit code.</div>
+          </div>
+          <span class="badge {{ enabled() ? 'ok' : '' }}">{{ enabled() ? 'Enabled' : 'Off' }}</span>
+        </div>
+
+        @if (enabled()) {
+          @if (!codes().length) {
+            <p class="muted">Enter a code from your authenticator app (or a recovery code) to turn 2FA off.</p>
+            <div class="row">
+              <input #off type="text" class="code-input" placeholder="6-digit code" (keyup.enter)="disable(off.value)">
+              <button (click)="disable(off.value)">Turn off 2FA</button>
+            </div>
+          }
+        } @else if (codes().length) {
+          <div class="alert alert-ok">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+            <span class="alert-body"><strong>2FA is now on.</strong> Save these recovery codes somewhere safe — each works once if you lose your phone.</span>
+          </div>
+          <div class="code-grid">
+            @for (c of codes(); track c) { <code>{{ c }}</code> }
+          </div>
+          <div class="row">
+            <button (click)="download()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>
+              Download codes
+            </button>
+            <button class="plain" (click)="copyCodes()">Copy all</button>
+          </div>
+        } @else if (qr()) {
+          <p class="muted">Open Google Authenticator / Authy, tap <strong>+</strong>, choose <strong>Scan QR code</strong> and scan this:</p>
+          <div class="qr-panel">
+            <img [src]="qr()" width="220" height="220" alt="2FA QR code">
+          </div>
+          <details style="margin-bottom:.9rem">
+            <summary class="muted">Can't scan? Show manual key</summary>
+            <p><code style="font-size:1.02rem; user-select:all">{{ secret() }}</code></p>
+          </details>
+          <p class="muted" style="margin-bottom:.6rem">Enter the 6-digit code the app shows for <strong>Publishr</strong>:</p>
+          <div class="row">
+            <input #code type="text" inputmode="numeric" maxlength="6" class="code-input" placeholder="123456"
+              (keyup.enter)="enable(code.value)">
+            <button (click)="enable(code.value)">Enable 2FA</button>
+          </div>
+          <div class="row" style="margin-top:.8rem">
+            <button class="ghost sm" type="button" (click)="resetSetup()">Cancel / regenerate QR</button>
+          </div>
+        } @else {
+          <p class="muted">Use an authenticator app on your phone to protect your login with a 6-digit code.</p>
+          <button (click)="setup()" [disabled]="busy()">
+            @if (busy()) { <span class="spinner"></span> }
+            {{ busy() ? 'Preparing…' : 'Set up 2FA' }}
+          </button>
+        }
+
+        @if (msg()) {
+          <div class="alert alert-ok" style="margin-top:1rem; margin-bottom:0">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+            <span class="alert-body">{{ msg() }}</span>
+          </div>
+        }
+        @if (err()) {
+          <div class="alert alert-bad" style="margin-top:1rem; margin-bottom:0">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 16.5h.01"/></svg>
+            <span class="alert-body">{{ err() }}</span>
+          </div>
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Sessions</h3>
+            <div class="card-sub">Sign out from every device. Useful if you left yourself logged in somewhere.</div>
+          </div>
+        </div>
+        <button class="danger" [disabled]="sessionBusy()" (click)="logoutAll()">
+          @if (sessionBusy()) { <span class="spinner"></span> }
+          {{ sessionBusy() ? 'Signing out…' : 'Sign out everywhere' }}
+        </button>
+      </div>
     </div>
   `
 })
 export class Security {
   private http = inject(HttpClient);
+  private router = inject(Router);
+  sessionBusy = signal(false);
   enabled = signal(false);
   busy = signal(false);
   qr = signal('');
@@ -159,11 +239,24 @@ export class Security {
     });
   }
 
+  copyCodes() {
+    navigator.clipboard?.writeText(this.codes().join('\n')).catch(() => { });
+  }
+
+  logoutAll() {
+    if (!confirm('Sign out on every device?')) return;
+    this.sessionBusy.set(true);
+    this.http.post('/api/auth/logout-all', {}).subscribe({
+      next: () => this.router.navigateByUrl('/login'),
+      error: () => this.sessionBusy.set(false)
+    });
+  }
+
   download() {
     const blob = new Blob([this.codes().join('\n')], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = 'socioflow-recovery-codes.txt'; a.click();
+    a.href = url; a.download = 'publishr-recovery-codes.txt'; a.click();
     URL.revokeObjectURL(url);
   }
 }

@@ -6,12 +6,32 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
   selector: 'app-verify-email',
   imports: [RouterLink],
   template: `
-    <div class="card">
-      <h2>Email verification</h2>
-      @if (busy()) { <p>Verifying…</p> }
-      @if (done()) { <p><span class="badge ok">Your email is verified. You can now sign in.</span></p> }
-      @if (err()) { <p><span class="badge bad">{{ err() }}</span></p> }
-      <p><a routerLink="/login">Go to sign in</a></p>
+    <div class="card auth-card" style="text-align:center; max-width:440px">
+      @if (busy()) {
+        <div class="status-icon busy">
+          <span class="spinner" style="width:22px; height:22px; border-width:3px"></span>
+        </div>
+        <h2>Verifying your email</h2>
+        <p class="muted">One moment while we activate your account…</p>
+      }
+
+      @if (done()) {
+        <div class="status-icon ok">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+        </div>
+        <h2>You're verified</h2>
+        <p class="muted" style="margin-bottom:1.25rem">Your email is confirmed. You can sign in and start publishing now.</p>
+        <a class="button block" routerLink="/login">Go to sign in</a>
+      }
+
+      @if (err()) {
+        <div class="status-icon bad">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </div>
+        <h2>Verification failed</h2>
+        <p class="muted" style="margin-bottom:1.25rem">{{ err() }}</p>
+        <a class="button plain block" routerLink="/login">Go to sign in</a>
+      }
     </div>
   `
 })

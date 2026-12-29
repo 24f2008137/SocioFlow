@@ -120,7 +120,7 @@ app.UseHardening();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
-    app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "SocioFlow"));
+    app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "Publishr"));
 }
 
 app.UseSerilogRequestLogging();
@@ -145,5 +145,7 @@ app.MapPostEndpoints();
 app.MapApiKeyEndpoints();
 
 app.MapMediaEndpoints();
+
+app.MapDocsFeedbackEndpoints();
 
 app.Run();

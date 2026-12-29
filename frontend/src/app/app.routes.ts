@@ -8,7 +8,7 @@ import { NewPost } from './new-post';
 import { Security } from './security';
 import { Signup } from './signup';
 import { VerifyEmail } from './verify-email';
-import { ModulePlaceholder } from './module-placeholder';
+import { Docs } from './docs';
 
 export const routes: Routes = [
   { path: '', component: Home },
@@ -17,27 +17,13 @@ export const routes: Routes = [
   { path: 'register', redirectTo: 'signup' },
   { path: 'verify-email', component: VerifyEmail },
   { path: 'accounts', component: Accounts },
-  { path: 'post', component: NewPost },
   { path: 'history', component: History },
   { path: 'keys', component: ApiKeys },
   { path: 'security', component: Security },
-  {
-    path: 'analytics',
-    component: ModulePlaceholder,
-    data: {
-      title: 'Analytics',
-      description: 'Understand what resonates across every channel from a single, clear dashboard.',
-      features: ['Reach & impressions', 'Engagement trends', 'Best-time insights']
-    }
-  },
-  {
-    path: 'ads',
-    component: ModulePlaceholder,
-    data: {
-      title: 'Google Ads',
-      description: 'Bring paid campaign performance next to your organic social publishing.',
-      features: ['Campaign overview', 'Spend & conversions', 'Promoted posts']
-    }
-  },
+  { path: 'docs', component: Docs },
+  // the composer slides in over whatever page is behind it
+  { path: 'post', component: NewPost, outlet: 'drawer' },
+  // …and still works when someone opens the link directly
+  { path: 'post', component: NewPost },
   { path: '**', redirectTo: '' }
 ];
