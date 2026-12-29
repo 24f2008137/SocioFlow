@@ -58,7 +58,9 @@ public class YouTubeProvider(IHttpClientFactory httpf, IConfiguration cfg) : ISo
     {
         var tokens = await TokenAsync(new()
         {
-            ["grant_type"] = "authorization_code", ["code"] = code, ["redirect_uri"] = Redirect
+            ["grant_type"] = "authorization_code",
+            ["code"] = code,
+            ["redirect_uri"] = Redirect
         });
         if (tokens is null || !tokens.Value.TryGetProperty("refresh_token", out var refresh)) return null;
         var channel = await ChannelAsync(tokens.Value.GetProperty("access_token").GetString()!);
@@ -107,16 +109,11 @@ public class YouTubeProvider(IHttpClientFactory httpf, IConfiguration cfg) : ISo
         using var session = await Client().SendAsync(start);
         if (!session.IsSuccessStatusCode || session.Headers.Location is null) return await FailAsync(session);
 
-        using var put = new HttpRequestMessage(HttpMethod.Put, session.Headers.Location)
-        {
-            Content = new StreamContent(file)
-        };
-        put.Content.Headers.ContentType = new MediaTypeHeaderValue("video/mp4");
-        put.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
-        using var res = await Client().SendAsync(put);
-        if (!res.IsSuccessStatusCode) return await FailAsync(res);
-        var video = await res.Content.ReadFromJsonAsync<JsonElement>();
-        return PublishResult.Ok(video.GetProperty("id").GetString()!);
+        var result = await ResumableUpload.PutAsync(Client(), session.Headers.Location, file, "video/mp4", access);
+        if (!result.Ok) return PublishResult.Fail(result.Error ?? "YouTube upload failed.");
+
+        using var doc = JsonDocument.Parse(result.Body);
+        return PublishResult.Ok(doc.RootElement.GetProperty("id").GetString()!);
     }
 
     private static async Task<PublishResult> FailAsync(HttpResponseMessage res)

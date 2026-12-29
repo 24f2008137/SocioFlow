@@ -7,6 +7,11 @@ public record PostContent(string Text, IReadOnlyList<string> MediaUrls, bool Sto
     public string? Title { get; init; }
     public string? Privacy { get; init; }
     public bool MadeForKids { get; init; }
+    // per-account settings from the composer
+    public string? Type { get; init; }              // feed | story | reel | video | short
+    public string? FirstComment { get; init; }
+    public IReadOnlyList<string>? Collaborators { get; init; }
+    public bool AiLabel { get; init; }
     public int MediaCount => MediaUrls.Count + (VideoPath is null ? 0 : 1);
 }
 public record PublishResult(bool Success, string? PostId, string? Error)

@@ -77,6 +77,7 @@ builder.Services.AddAuthorization(o => o.AddPolicy("UserOrKey", p => p
 builder.Services.AddOpenApi();
 
 builder.Services.AddSingleton<TokenProtector>();
+builder.Services.AddSingleton<EmailSender>();
 
 // social providers: add one line here for each new app
 builder.Services.AddSingleton<MetaGraph>();
@@ -101,7 +102,7 @@ builder.Services.AddSingleton<PostQueue>();
 builder.Services.AddHostedService<PostWorker>();
 
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(
-    o => o.MultipartBodyLengthLimit = 1100L * 1024 * 1024);
+    o => o.MultipartBodyLengthLimit = 5L * 1024 * 1024 * 1024 + 32L * 1024 * 1024);
 
 builder.Services.AddSingleton<YouTubeProvider>();
 builder.Services.AddSingleton<ISocialProvider>(s => s.GetRequiredService<YouTubeProvider>());
@@ -111,12 +112,15 @@ builder.AddHardening();
 
 var app = builder.Build();
 
+if (app.Environment.IsProduction() && string.IsNullOrWhiteSpace(app.Configuration["Smtp:Host"]))
+    throw new InvalidOperationException("Smtp:Host must be configured in Production.");
+
 app.UseHardening();
 
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
-    app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "SocioFlow"));
+    app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "Publishr"));
 }
 
 app.UseSerilogRequestLogging();
@@ -130,6 +134,8 @@ app.MapGet("/health/db", async (MySqlConnection db) =>
 
 app.MapAuthEndpoints();
 
+app.MapAuthSecurityEndpoints();
+
 app.MapLogoutAll();
 
 app.MapSocialEndpoints();
@@ -139,5 +145,7 @@ app.MapPostEndpoints();
 app.MapApiKeyEndpoints();
 
 app.MapMediaEndpoints();
+
+app.MapDocsFeedbackEndpoints();
 
 app.Run();

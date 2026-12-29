@@ -1,17 +1,138 @@
-<div class="shell">
-  <aside>
-    <strong class="brand">SocioFlow</strong>
-    @if (!router.url.startsWith('/login')) {
-    <nav>
-      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Dashboard</a>
-      <a routerLink="/accounts" routerLinkActive="active">Accounts</a>
-      <a routerLink="/post" routerLinkActive="active">Create post</a>
-      <a routerLink="/history" routerLinkActive="active">Posts</a>
-      <a routerLink="/keys" routerLinkActive="active">API keys</a>
-      <button class="plain" (click)="logout()">Log out</button>
-      <button class="plain" (click)="logoutAll()">Log out everywhere</button>
-    </nav>
-    }
-  </aside>
-  <main><router-outlet /></main>
-</div>
+@if (isAuth) {
+  <div class="auth-shell">
+    <div class="auth-wrap">
+      <div class="auth-head">
+        <a class="brand" routerLink="/login">
+          <span class="brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12l8-7 8 7-8 7-8-7z"/><circle cx="12" cy="12" r="2.5"/>
+            </svg>
+          </span>
+          <span>Publishr<small>Publish beautifully</small></span>
+        </a>
+      </div>
+      <router-outlet />
+    </div>
+  </div>
+} @else if (landing()) {
+  <!-- signed-out visitors at "/" get the public page, full width, no app chrome -->
+  <router-outlet />
+} @else {
+  <div class="shell" [class.rail]="collapsed()">
+    @if (menuOpen()) { <div class="sidebar-backdrop" (click)="closeMenu()"></div> }
+
+    <aside class="sidebar" [class.open]="menuOpen()">
+      <div class="sidebar-head">
+        <a class="brand" routerLink="/" (click)="closeMenu()" title="Publishr">
+          <span class="brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12l8-7 8 7-8 7-8-7z"/><circle cx="12" cy="12" r="2.5"/>
+            </svg>
+          </span>
+          <span class="brand-text">Publishr<small>Publish beautifully</small></span>
+        </a>
+        <button class="rail-btn" type="button" (click)="toggleSidebar()"
+                [title]="collapsed() ? 'Expand sidebar' : 'Collapse sidebar'" [attr.aria-label]="collapsed() ? 'Expand sidebar' : 'Collapse sidebar'">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+               [class.flip]="collapsed()">
+            <path d="M15 6l-6 6 6 6"/>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="side-nav">
+        <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="closeMenu()" title="Home">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5L12 4l8 6.5"/><path d="M6 9.8V20h12V9.8"/><path d="M10 20v-5h4v5"/></svg>
+          <span class="nav-text">Home</span>
+        </a>
+        <a routerLink="/accounts" routerLinkActive="active" (click)="closeMenu()" title="Connections">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6"/><path d="M11 6.5l1.5-1.5a4 4 0 115.7 5.7L16.5 12"/><path d="M13 17.5L11.5 19a4 4 0 11-5.7-5.7L7.5 12"/></svg>
+          <span class="nav-text">Connections</span>
+        </a>
+        <a routerLink="/history" routerLinkActive="active" (click)="closeMenu()" title="Posts">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5M8 17h4"/></svg>
+          <span class="nav-text">Posts</span>
+        </a>
+        <a routerLink="/keys" routerLinkActive="active" (click)="closeMenu()" title="API keys">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l2 2M14 9l2 2"/></svg>
+          <span class="nav-text">API keys</span>
+        </a>
+        <a routerLink="/security" routerLinkActive="active" (click)="closeMenu()" title="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14M5 16h14"/><circle cx="9" cy="8" r="2.2"/><circle cx="15" cy="16" r="2.2"/></svg>
+          <span class="nav-text">Settings</span>
+        </a>
+      </nav>
+
+      <div class="user-block" [title]="me()?.email ?? ''">
+        <sf-avatar [size]="30" [name]="me()?.name ?? 'Account'"></sf-avatar>
+        <div class="user-meta">
+          <div class="user-name">{{ me()?.name || 'Your account' }}</div>
+          <div class="user-mail">{{ me()?.email }}</div>
+        </div>
+        <button class="icon-btn sm user-out" type="button" (click)="logout()" title="Log out" aria-label="Log out">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M13 4h6a2 2 0 012 2v12a2 2 0 01-2 2h-6"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-btn" (click)="menuOpen.set(true)" aria-label="Open menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <span class="topbar-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M8 9h8M8 13h5"/></svg>
+          </span>
+          <div class="topbar-title">{{ pageTitle }}</div>
+        </div>
+
+        <div class="topbar-actions">
+          <button class="search-trigger" type="button" (click)="openPalette()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+            <span>Search…</span>
+            <kbd>{{ kHint }}</kbd>
+          </button>
+
+          <div class="pop-anchor">
+            <button class="plain sm top-btn" type="button" [class.on]="feedbackOpen()" (click)="toggleFeedback()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg>
+              Feedback
+            </button>
+            @if (feedbackOpen()) {
+              <div class="pop-veil" (click)="toggleFeedback()"></div>
+              <div class="popover feedback-pop" (click)="$event.stopPropagation()">
+                @if (feedbackSent()) {
+                  <div class="feedback-thanks">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                    <div><strong>Thanks for helping us make Publishr better!</strong></div>
+                  </div>
+                  <button class="plain sm" (click)="toggleFeedback()">Close</button>
+                } @else {
+                  <textarea rows="4" placeholder="Share your feedback. We read every note, though we don't reply."
+                            [value]="feedbackText()" (input)="feedbackText.set($any($event.target).value)"></textarea>
+                  <div class="feedback-foot">
+                    <span class="faint">Thanks for helping us make Publishr better!</span>
+                    <button class="sm" [disabled]="feedbackBusy() || !feedbackText().trim()" (click)="sendFeedback()">
+                      @if (feedbackBusy()) { <span class="spinner"></span> } Send
+                    </button>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+
+          <a class="plain sm top-btn" routerLink="/docs">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 016.5 3H19v15H6.5A2.5 2.5 0 004 20.5z"/><path d="M4 20.5A2.5 2.5 0 016.5 18H19v3H6.5A2.5 2.5 0 014 20.5z"/></svg>
+            Docs
+          </a>
+        </div>
+      </header>
+
+      <main><router-outlet /></main>
+    </div>
+
+    <sf-palette [open]="paletteOpen()" (close)="paletteOpen.set(false)"></sf-palette>
+    <router-outlet name="drawer"></router-outlet>
+  </div>
+}

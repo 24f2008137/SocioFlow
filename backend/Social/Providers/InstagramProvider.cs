@@ -11,8 +11,13 @@ public class InstagramProvider(MetaGraph graph) : ISocialProvider
         if (post.Story) form["media_type"] = "STORIES";
         else
         {
+            if (post.Type == "reel" && !post.IsVideo) return PublishResult.Fail("Reels need a video.");
             form["caption"] = post.Text;
             if (post.IsVideo) form["media_type"] = "REELS";
+            // co-authored posts (up to 3 collaborators) and the AI-generated label
+            if (post.Collaborators is { Count: > 0 })
+                form["collaborators"] = string.Join(",", post.Collaborators);
+            if (post.AiLabel) form["ai_label"] = "true";
         }
         if (post.VideoPath is not null) form["upload_type"] = "resumable";
         else form[post.IsVideo ? "video_url" : "image_url"] = post.MediaUrls[0];
@@ -49,8 +54,21 @@ public class InstagramProvider(MetaGraph graph) : ISocialProvider
             await Task.Delay(3000);
         }
         return published.Ok
-            ? PublishResult.Ok(MetaGraph.Text(published.Body, "id")!)
+            ? await FirstCommentAsync(graph, MetaGraph.Text(published.Body, "id")!, token, post)
             : PublishResult.Fail(published.Error!);
+    }
+
+    // the post is already live, so a refused comment never fails it
+    private static async Task<PublishResult> FirstCommentAsync(MetaGraph graph, string mediaId,
+        string token, PostContent post)
+    {
+        if (!string.IsNullOrWhiteSpace(post.FirstComment))
+        {
+            var comment = await graph.SendAsync(HttpMethod.Post, $"{mediaId}/comments", token,
+                new() { ["message"] = post.FirstComment });
+            if (!comment.Ok) Console.WriteLine($"Instagram first comment failed: {comment.Error}");
+        }
+        return PublishResult.Ok(mediaId);
     }
 
     public async Task<ProfileInfo?> GetProfileAsync(string externalId, string token)
