@@ -142,6 +142,8 @@ app.MapSocialEndpoints();
 
 app.MapPostEndpoints();
 
+app.MapPostExtras();
+
 app.MapApiKeyEndpoints();
 
 app.MapMediaEndpoints();
