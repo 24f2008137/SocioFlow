@@ -22,12 +22,17 @@ export class App {
   feedbackBusy = signal(false);
   feedbackSent = signal(false);
   me = signal<{ name?: string | null; email?: string | null } | null>(null);
+  // true while a signed-out visitor is looking at the public page at "/"
+  landing = signal(false);
   readonly kHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 
   constructor() {
+    // assume public until /me proves otherwise, so visitors never see the app shell first
+    if (this.primaryUrl === '/') this.landing.set(true);
     if (!this.isAuth) this.loadMe();
     this.router.events.subscribe(() => {
       if (!this.isAuth) this.loadMe();
+      if (this.primaryUrl !== '/') this.landing.set(false);
       this.menuOpen.set(false);
     });
   }
@@ -61,7 +66,16 @@ export class App {
 
   private loadMe() {
     this.http.get<{ name?: string | null; email?: string | null }>('/api/auth/me')
-      .subscribe({ next: me => this.me.set(me), error: () => {} });
+      .subscribe({
+        next: me => {
+          this.me.set(me);
+          this.landing.set(this.primaryUrl === '/');
+        },
+        error: err => {
+          this.me.set(null);
+          this.landing.set(this.primaryUrl === '/' && err?.status === 401);
+        }
+      });
   }
 
   toggleSidebar() {
@@ -101,7 +115,7 @@ export class App {
     const key = event.key.toLowerCase();
     if ((event.metaKey || event.ctrlKey) && key === 'k') {
       event.preventDefault();
-      if (!this.isAuth) this.paletteOpen.set(true);
+      if (!this.isAuth && !this.landing()) this.paletteOpen.set(true);
       return;
     }
     if (event.key === 'Escape') {

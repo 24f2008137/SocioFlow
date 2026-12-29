@@ -14,6 +14,9 @@
       <router-outlet />
     </div>
   </div>
+} @else if (landing()) {
+  <!-- signed-out visitors at "/" get the public page, full width, no app chrome -->
+  <router-outlet />
 } @else {
   <div class="shell" [class.rail]="collapsed()">
     @if (menuOpen()) { <div class="sidebar-backdrop" (click)="closeMenu()"></div> }

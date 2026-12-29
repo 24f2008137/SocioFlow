@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { Home } from './home';
+import { HomeGate } from './home-gate';
 import { Accounts } from './accounts';
 import { ApiKeys } from './api-keys';
 import { History } from './history';
@@ -11,7 +11,7 @@ import { VerifyEmail } from './verify-email';
 import { Docs } from './docs';
 
 export const routes: Routes = [
-  { path: '', component: Home },
+  { path: '', component: HomeGate },
   { path: 'login', component: Login },
   { path: 'signup', component: Signup },
   { path: 'register', redirectTo: 'signup' },
